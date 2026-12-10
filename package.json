@@ -1,0 +1,22 @@
+{
+  "name": "tunnel-arena",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "trigger:dev": "trigger dev",
+    "trigger:deploy": "trigger deploy"
+  },
+  "dependencies": {
+    "@trigger.dev/sdk": "^4.9.6"
+  },
+  "devDependencies": {
+    "@trigger.dev/build": "^4.9.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

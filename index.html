@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Tunnel Arena — Offline TDM</title>
+<style>
+  :root { --bg:#07090c; --panel:rgba(17,21,28,.92); --line:#273041; --txt:#e8ebf0; --mut:#94a0b2; --acc:#f5a524; --acc2:#ffcc66; --blue:#3b82f6; --red:#ef4444; --ok:#4ade80; --bad:#f87171; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow:hidden; overscroll-behavior:none; user-select:none; -webkit-user-select:none; }
+  canvas#game { position:fixed; inset:0; touch-action:none; display:block; }
+  html, body, button, .screen, #pad, #hudBtns { touch-action:manipulation; }   /* no double-tap zoom */
+  body.ingame, body.ingame #pad, body.ingame #pad .pb { touch-action:none; }
+  #zoomHint { position:fixed; left:50%; top:calc(8px + env(safe-area-inset-top)); transform:translateX(-50%); z-index:60; background:#f59e0b; color:#1a1204; font-weight:800; font-size:14px; padding:8px 14px; border-radius:12px; box-shadow:0 6px 20px rgba(0,0,0,.5); pointer-events:none; white-space:nowrap; }
+  .screen { position:fixed; inset:0; display:flex; align-items:flex-start; justify-content:center; padding:max(14px,env(safe-area-inset-top)) 14px 14px; overflow:auto; z-index:10;
+    background:radial-gradient(ellipse at 50% -10%,rgba(245,165,36,.10) 0%,rgba(7,9,12,.55) 45%,rgba(7,9,12,.82) 100%); }
+  .hidden { display:none !important; }
+  .card { width:100%; max-width:540px; background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:20px; margin:auto; box-shadow:0 20px 60px rgba(0,0,0,.55); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
+  .card.wide { max-width:640px; }
+  h1 { margin:0; font-size:36px; letter-spacing:3px; font-weight:900; line-height:1; text-shadow:0 2px 20px rgba(245,165,36,.25); }
+  h1 span { color:var(--acc); }
+  h2 { margin:0 0 4px; font-size:21px; display:flex; align-items:center; gap:8px; }
+  .sub { color:var(--mut); font-size:14px; margin:6px 0 16px; line-height:1.4; }
+  label { font-size:12px; color:var(--mut); display:block; margin:12px 0 5px; letter-spacing:.4px; text-transform:uppercase; font-weight:600; }
+  input[type=text], textarea, select { width:100%; background:#0b0f15; color:var(--txt); border:1px solid var(--line); border-radius:11px; padding:11px 12px; font-size:16px; font-family:inherit; }
+  input[type=text]:focus, textarea:focus, select:focus { outline:none; border-color:var(--acc); }
+  textarea { font-family:ui-monospace,monospace; font-size:11px; height:58px; resize:none; user-select:text; -webkit-user-select:text; }
+  button { font:inherit; font-weight:750; border:0; border-radius:13px; padding:13px 16px; font-size:16px; cursor:pointer; color:#1a1204; background:linear-gradient(180deg,var(--acc2),var(--acc)); width:100%; margin-top:10px; box-shadow:0 4px 14px rgba(245,165,36,.25); transition:transform .08s; }
+  button:active { transform:scale(.98); }
+  button.sec { background:#222a36; color:var(--txt); box-shadow:none; border:1px solid #2f394a; }
+  button.ghost { background:transparent; color:var(--mut); border:1px solid var(--line); box-shadow:none; }
+  button.small { padding:9px 12px; font-size:14px; margin-top:8px; }
+  button:disabled { opacity:.45; }
+  .row { display:flex; gap:10px; } .row > * { flex:1; min-width:0; }
+  .teams { display:flex; gap:10px; margin-top:12px; }
+  .team { flex:1; border-radius:13px; padding:10px; min-height:90px; }
+  .team.blue { background:rgba(59,130,246,.10); border:1px solid rgba(59,130,246,.38); }
+  .team.red { background:rgba(239,68,68,.10); border:1px solid rgba(239,68,68,.38); }
+  .team h3 { margin:0 0 6px; font-size:12px; letter-spacing:1.5px; }
+  .pl { font-size:14px; padding:6px 8px; border-radius:9px; background:rgba(0,0,0,.28); margin:4px 0; display:flex; justify-content:space-between; align-items:center; gap:6px; }
+  .pl span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pl small { color:var(--mut); white-space:nowrap; display:flex; align-items:center; gap:5px; }
+  .pl.swap { cursor:pointer; }
+  .bars { display:inline-flex; gap:1.5px; align-items:flex-end; height:11px; }
+  .bars i { width:3px; background:#3a4454; border-radius:1px; }
+  .bars i:nth-child(1){height:4px} .bars i:nth-child(2){height:7px} .bars i:nth-child(3){height:11px}
+  .bars.q3 i { background:var(--ok); } .bars.q2 i:nth-child(-n+2) { background:#facc15; } .bars.q1 i:nth-child(1) { background:var(--bad); }
+  .qrwrap { background:#fff; border-radius:16px; padding:10px; display:flex; justify-content:center; margin:12px auto; max-width:360px; box-shadow:0 0 0 4px rgba(245,165,36,.25),0 0 40px rgba(255,255,255,.08); }
+  .qrwrap canvas { width:100%; height:auto; image-rendering:pixelated; display:block; }
+  .status { font-size:14px; margin-top:12px; padding:11px 12px; border-radius:11px; background:#0b0f15; color:var(--mut); display:flex; gap:9px; align-items:center; line-height:1.35; }
+  .status.ok { color:var(--ok); } .status.err { color:#fca5a5; background:rgba(239,68,68,.08); }
+  .status.busy::before { content:''; flex:none; width:14px; height:14px; border-radius:50%; border:2px solid var(--acc); border-right-color:transparent; animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .steps { display:flex; gap:6px; margin:12px 0 4px; }
+  .steps div { flex:1; text-align:center; font-size:11px; color:var(--mut); font-weight:600; }
+  .steps div b { display:block; margin:0 auto 4px; width:26px; height:26px; line-height:26px; border-radius:50%; background:#1d2430; border:1px solid var(--line); color:var(--mut); font-size:12px; }
+  .steps div.on { color:var(--txt); } .steps div.on b { background:var(--acc); color:#1a1204; border-color:var(--acc); box-shadow:0 0 14px rgba(245,165,36,.5); }
+  .steps div.done b { background:rgba(74,222,128,.15); color:var(--ok); border-color:rgba(74,222,128,.5); }
+  .hint { font-size:13px; color:var(--mut); line-height:1.45; margin-top:8px; }
+  .hint b { color:var(--txt); }
+  details.fallback { margin-top:12px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:rgba(0,0,0,.2); }
+  details.fallback summary { cursor:pointer; color:var(--mut); font-size:14px; font-weight:600; }
+  .banner { font-size:13px; line-height:1.4; padding:10px 12px; border-radius:11px; margin-top:12px; background:rgba(245,165,36,.10); border:1px solid rgba(245,165,36,.35); color:#fde3b0; }
+  .chip { font-size:12px; font-weight:700; padding:3px 9px; border-radius:20px; background:#1d2430; color:var(--mut); border:1px solid var(--line); }
+  .chip.ok { color:var(--ok); border-color:rgba(74,222,128,.4); }
+  .success { text-align:center; padding:12px 0 4px; }
+  .success .big { font-size:52px; line-height:1; }
+  .success h3 { margin:8px 0 2px; font-size:20px; color:var(--ok); }
+  .guide { display:grid; gap:10px; margin-top:8px; }
+  .gstep { display:flex; gap:12px; padding:12px; border-radius:14px; background:rgba(0,0,0,.25); border:1px solid var(--line); }
+  .gstep .ic { flex:none; width:46px; height:46px; border-radius:12px; display:grid; place-items:center; font-size:24px; background:rgba(245,165,36,.12); border:1px solid rgba(245,165,36,.3); }
+  .gstep h4 { margin:0 0 3px; font-size:15px; }
+  .gstep p { margin:0; font-size:13px; color:var(--mut); line-height:1.45; }
+  .gstep p b { color:var(--txt); }
+  .diagram { margin:14px 0 4px; padding:12px; border-radius:14px; background:rgba(0,0,0,.3); border:1px dashed var(--line); text-align:center; font-size:13px; color:var(--mut); }
+  .diagram .phones { display:flex; justify-content:center; align-items:center; gap:6px; font-size:28px; margin-bottom:6px; flex-wrap:wrap; }
+  .diagram .wave { font-size:16px; color:var(--acc); }
+  .scanbox { position:relative; border-radius:14px; overflow:hidden; background:#000; }
+  video#scanVideo { width:100%; display:block; max-height:58vh; object-fit:cover; }
+  .scanbox .frame { position:absolute; inset:12% 18%; border-radius:14px; pointer-events:none;
+    background:linear-gradient(var(--acc),var(--acc)) top left/34px 4px no-repeat, linear-gradient(var(--acc),var(--acc)) top left/4px 34px no-repeat,
+      linear-gradient(var(--acc),var(--acc)) top right/34px 4px no-repeat, linear-gradient(var(--acc),var(--acc)) top right/4px 34px no-repeat,
+      linear-gradient(var(--acc),var(--acc)) bottom left/34px 4px no-repeat, linear-gradient(var(--acc),var(--acc)) bottom left/4px 34px no-repeat,
+      linear-gradient(var(--acc),var(--acc)) bottom right/34px 4px no-repeat, linear-gradient(var(--acc),var(--acc)) bottom right/4px 34px no-repeat; }
+  .scanbox .laser { position:absolute; left:18%; right:18%; height:2px; background:var(--acc); box-shadow:0 0 12px var(--acc); animation:laser 1.8s ease-in-out infinite; }
+  @keyframes laser { 0%,100% { top:14%; } 50% { top:86%; } }
+  #hudBtns { position:fixed; right:12px; bottom:12px; z-index:5; display:flex; gap:10px; }
+  #hudBtns button { width:56px; height:56px; border-radius:50%; padding:0; margin:0; background:rgba(255,255,255,.14); color:#fff; font-size:18px; backdrop-filter:blur(4px); box-shadow:none; }
+  #btnMenu { position:fixed; top:58px; left:50%; transform:translateX(-50%); width:auto !important; height:30px !important; border-radius:8px !important; font-size:12px !important; padding:0 12px !important; background:rgba(0,0,0,.4) !important; }
+  .loadout { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:6px; }
+  .loadout button { margin:0; padding:9px 4px; font-size:13px; background:#0b0f15; color:var(--txt); border:1px solid var(--line); border-radius:11px; line-height:1.2; box-shadow:none; }
+  .loadout button small { display:block; font-weight:500; font-size:10px; color:var(--mut); margin-top:2px; }
+  .loadout button.on { border-color:var(--acc); background:rgba(245,165,36,.14); box-shadow:inset 0 0 0 1px var(--acc); }
+  #deathPanel { position:fixed; left:50%; top:56%; transform:translateX(-50%); width:min(460px,92vw); z-index:6; background:rgba(12,15,20,.9); border:1px solid var(--line); border-radius:14px; padding:10px; }
+  #deathPanel .t { font-size:12px; color:var(--mut); text-align:center; }
+  #hudBtns #deathPanel .loadout button { width:auto; height:auto; border-radius:11px; padding:9px 4px; font-size:13px; background:#0b0f15; color:var(--txt); border:1px solid var(--line); backdrop-filter:none; }
+  #hudBtns #deathPanel .loadout button.on { border-color:var(--acc); background:rgba(245,165,36,.14); box-shadow:inset 0 0 0 1px var(--acc); }
+  /* phone controls: FIRE bottom-right, other buttons in an arc around it */
+  #pad { display:none; position:fixed; right:calc(14px + env(safe-area-inset-right)); bottom:calc(14px + env(safe-area-inset-bottom)); width:260px; height:180px; z-index:5; pointer-events:none; transform-origin:100% 100%; }
+  body.touch #pad { display:block; }
+  #pad.dead { display:none !important; }
+  #pad .pb { position:absolute; pointer-events:auto; margin:0; padding:0; width:54px; height:54px; border-radius:50%; color:#fff; font-size:20px; line-height:1;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+    border:2px solid rgba(255,255,255,.22); background:radial-gradient(circle at 35% 28%, rgba(255,255,255,.24), rgba(16,20,28,.62) 70%);
+    backdrop-filter:blur(4px); box-shadow:0 4px 14px rgba(0,0,0,.4); transition:transform .06s; }
+  #pad .pb svg { pointer-events:none; }
+  #pad .pb small { font-size:9px; font-weight:800; letter-spacing:.6px; margin-top:3px; opacity:.92; }
+  #pad .pb:active, #pad .pb.on { transform:scale(.92); }
+  #pad .fire { right:0; bottom:0; width:96px; height:96px; border-color:rgba(255,255,255,.4);
+    background:radial-gradient(circle at 34% 28%, #fecaca, #ef4444 38%, #991b1b 78%);
+    box-shadow:0 0 0 4px rgba(239,68,68,.22), 0 6px 18px rgba(0,0,0,.5); }
+  #pad .fire.on { box-shadow:0 0 0 7px rgba(251,191,36,.45), 0 0 28px rgba(239,68,68,.75); }
+  #pad .fire.empty { filter:saturate(.3) brightness(.75); }
+  #pad .fire .ring { position:absolute; left:-10px; top:-10px; width:116px; height:116px; }
+  .ring path { fill:none; stroke-width:5.5; }
+  .ring path.full { stroke:#fbbf24; filter:drop-shadow(0 0 1.5px rgba(251,191,36,.8)); }
+  .ring path.spent { stroke:rgba(255,255,255,.16); }
+  #pad .fire .bullet { width:20px; height:40px; transform:rotate(-30deg); filter:drop-shadow(1px 3px 2px rgba(0,0,0,.55)); }
+  #ammoTxt { font-size:14px; font-weight:900; margin-top:1px; text-shadow:0 1px 3px #000; letter-spacing:.5px; }
+  #pad .jump { right:115px; bottom:15px; width:66px; height:66px; background:radial-gradient(circle at 34% 28%, #bfdbfe, #3b82f6 40%, #1e3a8a 80%); }
+  #pad .jump.cool::after { content:''; position:absolute; inset:-2px; border-radius:50%;
+    background:conic-gradient(rgba(5,8,14,.68) calc(var(--cd,0) * 1turn), transparent 0); }
+  #pad .jump svg { width:26px; height:26px; }
+  #pad .rel { right:92px; bottom:92px; }
+  #pad .rel.busy { animation:spin 1s linear infinite; border-color:#fbbf24; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #pad .nade { right:21px; bottom:121px; background:radial-gradient(circle at 34% 28%, #d9f99d, #65a30d 42%, #365314 82%); }
+  #pad .swap { right:195px; bottom:15px; }
+  #pad .badge { position:absolute; top:-5px; right:-5px; min-width:19px; height:19px; padding:0 4px; border-radius:10px; background:#0b0f15; border:1.5px solid #a3e635; color:#d9f99d; font-size:11px; font-weight:900; display:flex; align-items:center; justify-content:center; }
+  @media (max-height: 400px) { #pad { transform:scale(.9); } }
+  @media (max-height: 340px) { #pad { transform:scale(.78); } }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-top:10px; }
+  td,th { padding:7px 8px; text-align:left; } th { color:var(--mut); font-weight:600; font-size:12px; }
+  tr:nth-child(even) td { background:rgba(255,255,255,.025); }
+  tr.blue td:first-child { border-left:4px solid var(--blue); } tr.red td:first-child { border-left:4px solid var(--red); }
+  tr.me td { font-weight:800; color:var(--acc2); }
+  .winner { font-size:32px; font-weight:900; text-align:center; margin:4px 0; letter-spacing:1px; }
+  .pill { display:inline-block; font-size:11px; padding:3px 9px; border-radius:20px; background:#0b0f15; color:var(--mut); margin-top:12px; }
+  .pill.ok { color:var(--ok); }
+  /* chat */
+  #chatBtn { position:fixed; top:calc(10px + env(safe-area-inset-top)); right:calc(12px + env(safe-area-inset-right)); z-index:35; width:46px; height:46px; margin:0; padding:0; border-radius:50%; font-size:21px;
+    background:radial-gradient(circle at 34% 28%, #a7f3d0, #10b981 45%, #065f46 85%); box-shadow:0 4px 14px rgba(0,0,0,.45); border:2px solid rgba(255,255,255,.3); }
+  #chatBadge { position:absolute; top:-4px; right:-4px; min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:#ef4444; color:#fff; font-size:11px; font-weight:900; display:flex; align-items:center; justify-content:center; border:2px solid #0b0f15; }
+  #chatBox { position:fixed; top:calc(64px + env(safe-area-inset-top)); right:calc(12px + env(safe-area-inset-right)); z-index:35; width:min(360px, calc(100vw - 24px)); max-height:min(70vh, 440px);
+    display:flex; flex-direction:column; background:rgba(14,18,25,.96); border:1px solid var(--line); border-radius:16px; box-shadow:0 12px 40px rgba(0,0,0,.6); overflow:hidden; }
+  #chatBox .chead { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); font-weight:800; }
+  #chatBox .chead small { color:var(--mut); font-weight:500; font-size:12px; flex:1; }
+  #chatClose { width:32px; height:32px; margin:0; padding:0; border-radius:9px; background:#0b0f15; color:var(--txt); box-shadow:none; border:1px solid var(--line); font-size:14px; }
+  #chatLog { flex:1; overflow-y:auto; padding:8px 12px; min-height:90px; -webkit-overflow-scrolling:touch; }
+  #chatLog:empty::before { content:'Say hi to everyone on the hotspot 👋'; color:var(--mut); font-size:13px; }
+  .cmsg { font-size:14px; line-height:1.35; margin:5px 0; word-wrap:break-word; }
+  .cmsg b { margin-right:6px; color:var(--acc2); } .cmsg b.blue { color:#93c5fd; } .cmsg b.red { color:#fca5a5; }
+  .cmsg.mine { text-align:right; } .cmsg.mine span { background:rgba(245,165,36,.16); }
+  .cmsg span { background:rgba(255,255,255,.06); padding:3px 9px; border-radius:10px; display:inline-block; }
+  #chatQuick { display:flex; gap:6px; overflow-x:auto; padding:8px 12px 0; scrollbar-width:none; }
+  #chatQuick button { flex:none; width:auto; margin:0; padding:7px 11px; font-size:13px; border-radius:16px; background:#0b0f15; color:var(--txt); border:1px solid var(--line); box-shadow:none; }
+  #chatForm { display:flex; gap:8px; padding:10px 12px 12px; }
+  #chatInput { flex:1; min-width:0; font-size:16px; }
+  #chatForm button { width:auto; margin:0; padding:0 16px; }
+  #chatToasts { position:fixed; top:calc(64px + env(safe-area-inset-top)); right:calc(12px + env(safe-area-inset-right)); z-index:34; display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:min(320px, 60vw); pointer-events:none; }
+  #chatToasts .cmsg { pointer-events:auto; margin:0; background:rgba(10,13,18,.88); border:1px solid var(--line); border-radius:12px; padding:6px 10px; text-align:left; animation:pop .2s ease-out; transition:opacity .4s; }
+  #chatToasts .cmsg span { background:none; padding:0; }
+  #chatToasts .cmsg.bye { opacity:0; }
+  body.ingame #chatToasts { top:auto; bottom:auto; right:auto; left:calc(10px + env(safe-area-inset-left)); top:calc(150px + env(safe-area-inset-top)); align-items:flex-start; }
+  @keyframes pop { from { transform:translateY(-8px); opacity:0; } }
+  #tapPlay { position:fixed; inset:0; z-index:40; display:flex; align-items:center; justify-content:center; background:rgba(5,7,10,.72); backdrop-filter:blur(3px); }
+  #tapPlay .tp-box { text-align:center; padding:24px 28px; border-radius:20px; background:var(--panel); border:1px solid var(--line); box-shadow:0 0 0 3px rgba(245,165,36,.3); }
+  #tapPlay .tp-icon { font-size:44px; }
+  #tapPlay .tp-title { font-size:26px; font-weight:900; color:var(--acc); margin-top:6px; letter-spacing:1px; }
+  #tapPlay .tp-sub { font-size:14px; color:var(--mut); margin-top:6px; max-width:260px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hudBtns" class="hidden">
+  <button id="btnMenu">☰ Leave</button>
+  <div id="pad">
+    <button id="btnSwap" class="pb swap" title="Swap weapon (Q)">⇄<small id="swapLabel">P-9</small></button>
+    <button id="btnJump" class="pb jump" title="Jump (Space)">
+      <svg viewBox="0 0 24 24"><path d="M12 2.5l6.5 6.5h-4.2v5.2H9.7V9H5.5z" fill="#fff"/><path d="M4.5 20c2.2-2.6 4.8-3.8 7.5-3.8s5.3 1.2 7.5 3.8" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>
+      <small>JUMP</small>
+    </button>
+    <button id="btnReload" class="pb rel" title="Reload (R)">⟳<small>RELOAD</small></button>
+    <button id="btnNade" class="pb nade" title="Grenade (G)">💣<span class="badge" id="nadeCount">2</span></button>
+    <button id="btnFire" class="pb fire" title="Fire">
+      <svg id="ammoRing" class="ring" viewBox="0 0 100 100"></svg>
+      <svg class="bullet" viewBox="0 0 20 44">
+        <defs>
+          <linearGradient id="gCase" x1="0" x2="1"><stop offset="0" stop-color="#a16207"/><stop offset=".42" stop-color="#fef08a"/><stop offset="1" stop-color="#854d0e"/></linearGradient>
+          <linearGradient id="gTip" x1="0" x2="1"><stop offset="0" stop-color="#9a3412"/><stop offset=".42" stop-color="#fed7aa"/><stop offset="1" stop-color="#7c2d12"/></linearGradient>
+        </defs>
+        <path d="M4 17C4 7 10 1 10 1s6 6 6 16z" fill="url(#gTip)"/>
+        <rect x="3" y="16.5" width="14" height="22" rx="1.2" fill="url(#gCase)"/>
+        <rect x="3" y="21" width="14" height="1.4" fill="rgba(0,0,0,.25)"/>
+        <rect x="2" y="38.5" width="16" height="4.5" rx="1" fill="#713f12"/>
+      </svg>
+      <span id="ammoTxt">30</span>
+    </button>
+  </div>
+  <div id="deathPanel" class="hidden"><div class="t">Next life loadout</div><div class="loadout"></div></div>
+</div>
+
+<div id="zoomHint" class="hidden">🔍 Page is zoomed in. Pinch two fingers together to zoom out.</div>
+
+<!-- CHAT (shows once anyone is connected) -->
+<button id="chatBtn" class="hidden" title="Chat">💬<span id="chatBadge" class="hidden">0</span></button>
+<div id="chatBox" class="hidden">
+  <div class="chead">💬 Chat <small id="chatWho"></small><button id="chatClose" type="button">✕</button></div>
+  <div id="chatLog"></div>
+  <div id="chatQuick"></div>
+  <form id="chatForm" autocomplete="off"><input id="chatInput" type="text" maxlength="120" placeholder="Message everyone…" enterkeyhint="send"><button type="submit">Send</button></form>
+</div>
+<div id="chatToasts"></div>
+
+<!-- TAP TO PLAY: fullscreen + landscape need a tap (browsers block them otherwise) -->
+<div id="tapPlay" class="hidden">
+  <div class="tp-box">
+    <div class="tp-icon">📱↻</div>
+    <div class="tp-title">Tap to play</div>
+    <div class="tp-sub" id="tapPlaySub">Goes fullscreen. Turn your phone sideways for the best view.</div>
+  </div>
+</div>
+
+<!-- MAIN MENU -->
+<div id="scrMenu" class="screen">
+  <div class="card">
+    <h1>TUNNEL <span>ARENA</span></h1>
+    <div class="sub">Offline team deathmatch for the train. No internet, no signal needed.</div>
+    <label for="inpName">Your name</label>
+    <input id="inpName" type="text" maxlength="14" placeholder="Player" autocomplete="off">
+    <label>Primary weapon <span style="text-transform:none;color:#6b7686">(+ P-9 pistol &amp; 2 frags)</span></label>
+    <div class="loadout"></div>
+    <button id="btnPractice">▶ Practice vs bots</button>
+    <div class="row">
+      <button id="btnHost" class="sec">📡 Host match</button>
+      <button id="btnJoin" class="sec">🔗 Join match</button>
+    </div>
+    <button id="btnHelp" class="ghost">🚇 How to play together underground</button>
+    <div id="secureWarn" class="banner hidden"></div>
+    <div id="offlinePill" class="pill">checking offline mode…</div>
+  </div>
+</div>
+
+<!-- HOW TO CONNECT UNDERGROUND -->
+<div id="scrHelp" class="screen hidden">
+  <div class="card wide">
+    <h2>🚇 Playing together with no signal</h2>
+    <div class="sub">Phones connect straight to each other over one phone's hotspot. The hotspot is just a local Wi-Fi network, so it works deep in a tunnel with mobile data off.</div>
+    <div class="diagram">
+      <div class="phones">📱<span class="wave">((·))</span>📱<span class="wave">((·))</span>📱<span class="wave">((·))</span>📱</div>
+      Host phone's hotspot ⟷ friends' phones · no internet, no towers
+    </div>
+    <div class="guide">
+      <div class="gstep"><div class="ic">💾</div><div><h4>0 · Before the trip (with internet)</h4>
+        <p>Everyone opens the game link <b>once</b>, then taps <b>Add to Home Screen</b>. After that the game is saved and runs offline.</p></div></div>
+      <div class="gstep"><div class="ic">📶</div><div><h4>1 · One phone turns on its hotspot</h4>
+        <p>Settings → <b>Hotspot</b> → On. Mobile data can stay off. <b>Android phones are the most reliable host.</b> Some iPhones won't switch Personal Hotspot on without signal, so turn it on before the tunnel.</p></div></div>
+      <div class="gstep"><div class="ic">🔗</div><div><h4>2 · Friends join that Wi-Fi</h4>
+        <p>Pick the hotspot in Wi-Fi settings. If the phone says <b>"No internet, stay connected?"</b>, tap <b>Yes / Keep</b>. Turn off "Switch to mobile data" (Android) or the phone may leave the hotspot.</p></div></div>
+      <div class="gstep"><div class="ic">📷</div><div><h4>3 · Swap QR codes (once per friend)</h4>
+        <p>Host: <b>Host match → Invite friend</b>. Friend: <b>Join match → Scan</b> the host's screen. The friend's phone then shows a reply code. The host scans it, and you're connected. Repeat for each friend, then <b>Start</b>.</p></div></div>
+    </div>
+    <div class="banner">
+      <b>Scanning tips:</b> turn screen brightness up, hold phones 15–30 cm apart and keep the whole QR inside the frame.<br>
+      <b>Camera won't open?</b> The phone's normal camera app (or Google Lens) can scan the code too. Or use <b>Share</b>: Quick Share / Nearby Share and AirDrop work without internet.
+    </div>
+    <div class="hint" style="margin-top:12px">Why not Bluetooth? Web browsers aren't allowed to connect phones over Bluetooth, so this web version of the game uses a hotspot.</div>
+    <button id="btnHelpBack">Got it</button>
+  </div>
+</div>
+
+<!-- HOST LOBBY -->
+<div id="scrLobby" class="screen hidden">
+  <div class="card">
+    <h2 id="lobbyTitle">📡 Your lobby <span id="lobbyCount" class="chip">0 friends</span></h2>
+    <div class="sub" id="lobbySub">Keep your hotspot on. Friends need to join it before you invite them.</div>
+    <button id="btnInvite">＋ Invite a friend</button>
+    <div class="teams">
+      <div class="team blue"><h3 style="color:#93c5fd">BLUE</h3><div id="listBlue"></div></div>
+      <div class="team red"><h3 style="color:#fca5a5">RED</h3><div id="listRed"></div></div>
+    </div>
+    <div class="hint" id="lobbyHint">Only people who join play, with no bots. Tap a name to move them to the other team.</div>
+    <label>Kills to win</label>
+    <select id="selKills"><option>10</option><option selected>20</option><option>30</option><option>50</option></select>
+    <label>Your primary weapon</label>
+    <div class="loadout"></div>
+    <button id="btnStart" disabled>▶ Start match</button>
+    <div class="hint" id="startHint" style="text-align:center"></div>
+    <button id="btnLobbyBack" class="ghost">Back</button>
+  </div>
+</div>
+
+<!-- HOST: INVITE ONE FRIEND -->
+<div id="scrInvite" class="screen hidden">
+  <div class="card">
+    <h2>Invite a friend</h2>
+    <div class="steps" id="invSteps">
+      <div class="on"><b>1</b>Friend scans</div>
+      <div><b>2</b>You scan reply</div>
+      <div><b>3</b>Connected</div>
+    </div>
+    <div id="invMain">
+      <div class="hint" style="text-align:center">Friend: <b>Join match → Scan host's QR</b>, pointed at this screen.</div>
+      <div class="qrwrap"><canvas id="qrInvite"></canvas></div>
+      <button id="btnScanReply">📷 Friend shows a reply code → scan it</button>
+      <details class="fallback">
+        <summary>Camera not working?</summary>
+        <div class="hint">Send the invite with <b>Share</b> (Quick Share / AirDrop work offline) or copy it. Then paste your friend's reply below.</div>
+        <div class="row"><button id="btnShareInvite" class="sec small">📤 Share invite</button><button id="btnCopyInvite" class="sec small">📋 Copy</button></div>
+        <textarea id="txtInvite" readonly style="margin-top:8px"></textarea>
+        <textarea id="txtReply" placeholder="Paste your friend's reply code here" style="margin-top:8px"></textarea>
+        <button id="btnApplyReply" class="sec small">Connect with pasted reply</button>
+      </details>
+    </div>
+    <div id="invDone" class="success hidden">
+      <div class="big">🤝</div>
+      <h3 id="invDoneName">Friend joined!</h3>
+      <div class="hint">You can play now, or add more friends first.</div>
+      <button id="btnInviteNext">＋ Invite another friend</button>
+    </div>
+    <div id="inviteStatus" class="status">Preparing invite…</div>
+    <button id="btnInviteClose" class="ghost">Back to lobby</button>
+  </div>
+</div>
+
+<!-- JOIN -->
+<div id="scrJoin" class="screen hidden">
+  <div class="card">
+    <h2>🔗 Join a match</h2>
+    <div class="steps" id="joinSteps">
+      <div class="on"><b>1</b>Scan host</div>
+      <div><b>2</b>Show reply</div>
+      <div><b>3</b>Connected</div>
+    </div>
+    <div id="joinStep1">
+      <div class="banner" style="margin-top:6px">📶 First join the <b>host's hotspot</b> in your Wi-Fi settings. Stay on it even though it says "no internet".</div>
+      <button id="btnScanInvite">📷 Scan host's QR</button>
+      <details class="fallback">
+        <summary>Camera not working?</summary>
+        <div class="hint">Scan the host's QR with your phone's <b>camera app</b>, which opens the game straight into this step. Or paste the invite the host shared:</div>
+        <textarea id="txtJoinInvite" placeholder="Paste the host's invite code here"></textarea>
+        <button id="btnApplyInvite" class="sec small">Use pasted invite</button>
+      </details>
+    </div>
+    <div id="joinStep2" class="hidden">
+      <div class="hint" style="text-align:center">Show this to the host. They tap <b>Scan reply</b>.</div>
+      <div class="qrwrap"><canvas id="qrReply"></canvas></div>
+      <details class="fallback">
+        <summary>Host's camera not working?</summary>
+        <div class="row"><button id="btnShareReply" class="sec small">📤 Share reply</button><button id="btnCopyReply" class="sec small">📋 Copy</button></div>
+        <textarea id="txtJoinReply" readonly style="margin-top:8px"></textarea>
+      </details>
+    </div>
+    <div id="joinStatus" class="status">Waiting for invite…</div>
+    <div id="joinRoster" class="teams hidden">
+      <div class="team blue"><h3 style="color:#93c5fd">BLUE</h3><div id="jListBlue"></div></div>
+      <div class="team red"><h3 style="color:#fca5a5">RED</h3><div id="jListRed"></div></div>
+    </div>
+    <label>Your primary weapon</label>
+    <div class="loadout"></div>
+    <button id="btnJoinBack" class="ghost">Back</button>
+  </div>
+</div>
+
+<!-- QR SCANNER -->
+<div id="scrScan" class="screen hidden" style="z-index:30">
+  <div class="card">
+    <h2>📷 Scan QR code</h2>
+    <div class="scanbox"><video id="scanVideo" muted playsinline></video><div class="frame"></div><div class="laser"></div></div>
+    <div id="scanStatus" class="status">Point the camera at the other phone's QR code.</div>
+    <div class="hint">Tip: other phone's brightness up · 15–30 cm away · whole code inside the frame.</div>
+    <button id="btnScanCancel" class="ghost">Cancel</button>
+  </div>
+</div>
+
+<!-- REPLY OPENED FROM THE PHONE'S CAMERA APP (host side) -->
+<div id="scrRelay" class="screen hidden">
+  <div class="card">
+    <h2>📨 Friend's reply</h2>
+    <div id="relayStatus" class="status busy">Sending it to your lobby…</div>
+    <div class="hint">If your lobby is open in another tab or the home-screen app, it should connect now. If it doesn't, copy this code and paste it in <b>Invite → Camera not working?</b></div>
+    <textarea id="txtRelay" readonly style="margin-top:8px"></textarea>
+    <button id="btnCopyRelay" class="sec small">📋 Copy reply code</button>
+    <button id="btnRelayMenu" class="ghost">Main menu</button>
+  </div>
+</div>
+
+<!-- END OF MATCH -->
+<div id="scrEnd" class="screen hidden" style="background:rgba(5,7,10,.82)">
+  <div class="card">
+    <div class="winner" id="endWinner">BLUE WINS</div>
+    <div class="sub" style="text-align:center" id="endScore">30 – 21</div>
+    <table id="endTable"></table>
+    <button id="btnRematch">Rematch</button>
+    <button id="btnEndLobby" class="sec">Back to lobby</button>
+    <button id="btnEndMenu" class="ghost">Main menu</button>
+    <div id="endWait" class="status hidden">Waiting for the host…</div>
+  </div>
+</div>
+
+<script src="vendor/qrcode.js"></script>
+<script src="vendor/jsQR.js"></script>
+<script src="net.js"></script>
+<script src="game.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
