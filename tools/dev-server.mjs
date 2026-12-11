@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handlePair } from './pair.mjs';
+import { handleHub, handlePipe } from './hub.mjs';
 
 const [, , certPath, keyPath, portArg, logArg] = process.argv;
 if (!certPath || !keyPath) { console.error('usage: node tools/dev-server.mjs <cert.pem> <key.pem> [port] [logfile]'); process.exit(1); }
@@ -32,6 +33,8 @@ https.createServer({ cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPa
   const ip = (req.socket.remoteAddress || '').replace('::ffff:', '');
   const url = new URL(req.url, 'https://x');
   if (url.pathname === '/__pair') { handlePair(req, res, url, (m) => console.log(`[${ip}] ${m}`)); return; }
+  if (url.pathname === '/__hub') { handleHub(req, res, url); return; }
+  if (url.pathname === '/__pipe') { handlePipe(req, res, url); return; }
   if (req.method === 'POST' && url.pathname === '/__log') {
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 1e6) req.destroy(); });

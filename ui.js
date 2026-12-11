@@ -10,12 +10,14 @@
     screens.forEach((s) => $(s).classList.toggle('hidden', s !== id));
     $('hudBtns').classList.toggle('hidden', id !== null);
     document.body.classList.toggle('ingame', id === null);
+    setTimeout(syncHub, 0);
   };
   const G = Game.G;
   const myName = () => ($('inpName').value.trim() || 'Player').slice(0, 14);
 
   $('inpName').value = localStorage.getItem('ta_name') || '';
   $('inpName').addEventListener('change', () => localStorage.setItem('ta_name', $('inpName').value.trim()));
+  $('inpName').addEventListener('input', () => setTimeout(syncHub, 0));
   Game.init($('game'));
 
   // ---------------- keep the page from zooming ----------------
@@ -211,15 +213,26 @@
     try {
       setSteps('invSteps', 2);
       invStatus('busy', 'Connecting…');
-      const same = await Net.acceptReply(pendingInvite, text);
       const inv = pendingInvite;
-      if (same === false) invStatus('err', 'Your friend\'s phone is on a different network (mobile data?). They should turn mobile data off and join your hotspot/Wi-Fi, then scan a fresh invite.');
+      await Net.acceptReply(inv, text);
+      hostFallback(inv, () => { if (pendingInvite === inv) invStatus('busy', 'This Wi-Fi blocks phones from talking directly. Connecting through the internet relay…'); });
       setTimeout(() => {
         if (!inv.open && pendingInvite === inv)
-          invStatus('err', 'Still not connected. Check that your friend is on YOUR hotspot (not mobile data), then tap Back and invite again.');
+          invStatus('err', 'Still not connected. With no internet both phones must be on YOUR hotspot. Tap Back and invite again.');
       }, 15000);
       return true;
     } catch (e) { setSteps('invSteps', 1); invStatus('err', e.message); return false; }
+  }
+  // HOST: if the direct link isn't up within 4 s (or fails), switch this friend to
+  // the internet relay. Works only while online; offline nothing changes.
+  function hostFallback(inv, onSwitch) {
+    const t0 = Date.now();
+    const iv = setInterval(async () => {
+      if (inv.open || inv.closed) { clearInterval(iv); return; }
+      if (Date.now() - t0 < 4000 && inv.pc.connectionState !== 'failed') return;
+      clearInterval(iv);
+      if (await Net.relayFallback(inv) && onSwitch) onSwitch();
+    }, 400);
   }
   $('btnInvite').onclick = newInvite;
   $('btnInviteNext').onclick = newInvite;
@@ -273,15 +286,13 @@
       setSteps('joinSteps', 1);
       joinStatus('busy', 'Waiting for the host to scan your reply…');
       const p = joinPeer;
-      if (p.sameNet === false) {
-        joinStatus('err', 'You\'re on a different network than the host (mobile data?). Turn mobile data OFF, join the host\'s hotspot/Wi-Fi, then scan the invite again.');
-        return;
-      }
-      if (await Net.relayPost(p.inviteCode, p.code) && p === joinPeer && !p.open)
+      if (await Net.relayPost(p.inviteCode, p.code) && p === joinPeer && !p.open) {
         joinStatus('busy', 'Reply sent to the host automatically. Connecting…');
+        Net.relayStandby(p);           // if this Wi-Fi blocks direct links, the host moves us to the relay
+      }
       setTimeout(() => {
         if (p === joinPeer && !p.open && !p.closed)
-          joinStatus('busy', 'Still waiting… Has the host scanned this code? Are you on the host\'s hotspot?');
+          joinStatus('busy', 'Still waiting… Has the host scanned this code? With no internet you must be on the host\'s hotspot.');
       }, 30000);
     } catch (e) { joinStatus('err', e.message); }
   }
@@ -318,24 +329,35 @@
           setSteps('invSteps', 3);
           $('invMain').classList.add('hidden'); $('invDone').classList.remove('hidden');
           $('invDoneName').textContent = 'Friend connected!';
-          invStatus('ok', 'Connected over the hotspot ✓');
+          invStatus('ok', Net.isRelayed(peer) ? 'Connected through the internet relay ✓ (this Wi-Fi blocks direct links)' : 'Connected directly ✓');
         }
+        lobbyCount();
+      } else if (nb.autoInv.has(peer)) {
+        const n = nb.autoInv.get(peer); nb.autoInv.delete(peer);
+        if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+        toast(`${n} joined your game` + (Net.isRelayed(peer) ? ' (through the internet relay)' : ' ✓'));
         lobbyCount();
       }
     } else if (peer === joinPeer) {
       $('joinStep2').classList.add('hidden');
       setSteps('joinSteps', 3);
       if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
-      joinStatus('ok', 'Connected ✓ Waiting for the host to start…');
+      joinStatus('ok', (Net.isRelayed(peer) ? 'Connected through the internet relay ✓' : 'Connected directly ✓') + ' Waiting for the host to start…');
       Game.clientJoined(peer, myName());
     }
   });
   Net.on('state', (peer, s) => {
-    if (G.role === 'host' && peer === pendingInvite && s === 'connecting') invStatus('busy', 'Found your friend, securing the connection…');
-    if (G.role === 'host' && peer === pendingInvite && s === 'failed')
-      invStatus('err', 'Connection failed. Make sure both phones are on the same hotspot, then try a new invite.');
-    if (peer === joinPeer && s === 'failed')
-      joinStatus('err', 'Connection failed. Make sure you are on the host\'s hotspot, then scan a fresh invite.');
+    const mine = G.role === 'host' && peer === pendingInvite;
+    if (mine && s === 'connecting') invStatus('busy', 'Found your friend, securing the connection…');
+    if (s === 'relay') {
+      if (mine) invStatus('busy', 'This Wi-Fi blocks direct links. Switching to the internet relay…');
+      if (peer === joinPeer) joinStatus('busy', 'This Wi-Fi blocks direct links. Switching to the internet relay…');
+    }
+    if (s !== 'failed') return;
+    if (mine) invStatus(Net.relayOk ? 'busy' : 'err', Net.relayOk ? 'Direct link blocked. Trying the internet relay…'
+      : 'Connection failed. With no internet both phones must be on the same hotspot. Try a new invite.');
+    if (peer === joinPeer) joinStatus(peer.pipe ? 'busy' : 'err', peer.pipe ? 'Direct link blocked. Waiting for the host to switch to the internet relay…'
+      : 'Connection failed. With no internet you must be on the host\'s hotspot. Scan a fresh invite.');
   });
   Net.on('message', (peer, m) => {
     if (m && m.t === 'chat') { chatReceive(peer, m); return; }
@@ -485,6 +507,205 @@
   $('btnRematch').onclick = () => Game.hostStart();
   $('btnEndLobby').onclick = () => { Game.hostBackToLobby(); show('scrLobby'); };
   $('btnEndMenu').onclick = () => { Game.leave(); show('scrMenu'); };
+
+  // ---------------- nearby players (online) ----------------
+  // Everyone on the same Wi-Fi with the game open shows up here. Tap Join on a
+  // host (or type their room code) → the host taps "Let in" → the invite and the
+  // reply travel through the server, so nobody has to scan anything.
+  const COLORS = ['#f5a524', '#60a5fa', '#f87171', '#4ade80', '#c084fc', '#fb923c', '#22d3ee', '#facc15'];
+  const colorOf = (id) => COLORS[[...id].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
+  const ST_TXT = { menu: 'on the menu', host: 'hosting a game', join: 'joining a game', play: 'in a match' };
+  const nb = { wantHost: null, invited: new Set(), autoInv: new Map(), chatOpen: false, unread: 0, waved: new Map() };
+  const hubState = () => current === null ? 'play' : G.role === 'host' ? 'host' : (G.role === 'client' || current === 'scrJoin') ? 'join' : 'menu';
+  function syncHub() {
+    if (G.role !== 'host') { nb.invited.clear(); $('joinReqs').innerHTML = ''; }
+    Hub.set({ n: myName(), st: hubState() });
+    renderNearby();
+  }
+  function toast(text, actions = [], ms = 8000) {
+    const box = $('nbToasts');
+    while (box.children.length >= 3) box.firstChild.remove();
+    const d = document.createElement('div'); d.className = 'tst';
+    const sp = document.createElement('span'); sp.textContent = text; d.appendChild(sp);
+    for (const [label, fn, cls] of actions) {
+      const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls;
+      b.onclick = () => { d.remove(); if (fn) fn(); };
+      d.appendChild(b);
+    }
+    const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.onclick = () => d.remove(); d.appendChild(x);
+    box.appendChild(d);
+    setTimeout(() => d.remove(), ms);
+  }
+  function personRow(p, sub, buttons, subCls = '') {
+    const d = document.createElement('div'); d.className = 'nbP';
+    const av = document.createElement('div'); av.className = 'av'; av.style.background = colorOf(p.id);
+    av.textContent = (p.n || '?').trim().charAt(0).toUpperCase() || '?';
+    const who = document.createElement('div'); who.className = 'who';
+    const b = document.createElement('b'); b.textContent = p.n || 'Player';
+    const sm = document.createElement('small'); sm.textContent = sub; if (subCls) sm.className = subCls;
+    who.append(b, sm); d.append(av, who);
+    for (const [label, fn, cls, dis] of buttons) {
+      const btn = document.createElement('button'); btn.textContent = label; if (cls) btn.className = cls;
+      btn.disabled = !!dis; btn.onclick = fn; d.appendChild(btn);
+    }
+    return d;
+  }
+  function renderNearby() {
+    const live = Hub.live, list = Hub.list;
+    $('nbLive').classList.toggle('on', live);
+    $('nbCount').textContent = !live ? 'offline' : list.length ? `${list.length} here` : 'just you';
+    $('nbCount').className = 'chip' + (live && list.length ? ' ok' : '');
+    const el = $('nbList'); el.innerHTML = '';
+    if (!live) {
+      el.innerHTML = '<div class="nbEmpty">No internet right now, which is normal in a tunnel. Play over a hotspot: <b>Host match</b> on one phone, <b>Join match</b> on the other, and scan the QR.</div>';
+    } else if (!list.length) {
+      el.innerHTML = '<div class="nbEmpty">No one else here yet. Anyone on this Wi-Fi who opens the game appears here. Share the link, or host a game and tell people your room code.</div>';
+    } else {
+      for (const p of [...list].sort((a, b) => (b.st === 'host') - (a.st === 'host'))) {
+        const host = p.st === 'host';
+        el.appendChild(personRow(p, host ? `hosting · room ${p.room}` : ST_TXT[p.st] || '', host
+          ? [['Join', () => askJoin(p.id, p.n)]]
+          : [['👋', () => wave(p), 'wave']], host ? 'host' : ''));
+      }
+    }
+    const hosting = G.role === 'host' && current !== null;
+    $('roomLine').classList.toggle('hidden', !(hosting && live && Hub.room));
+    $('roomCode').textContent = Hub.room || '';
+    $('nbLobby').classList.toggle('hidden', !(hosting && live));
+    const ll = $('nbLobbyList'); ll.innerHTML = '';
+    if (hosting && live) {
+      const free = list.filter((p) => (p.st === 'menu' || p.st === 'join') && !$('jr_' + p.id));
+      if (!free.length) ll.innerHTML = '<div class="nbEmpty">No one free nearby right now. When someone opens the game on this Wi-Fi, they appear here.</div>';
+      for (const p of free) {
+        const sent = nb.invited.has(p.id);
+        ll.appendChild(personRow(p, ST_TXT[p.st] || '', [[sent ? 'Invited ✓' : 'Invite', () => inviteNearby(p), '', sent]]));
+      }
+    }
+  }
+  function wave(p) {
+    const t = nb.waved.get(p.id) || 0;
+    if (Date.now() - t < 3000) return;
+    nb.waved.set(p.id, Date.now());
+    Hub.send(p.id, { k: 'wave' }).then((ok) => toast(ok ? `You waved at ${p.n || 'them'} 👋` : 'Couldn\'t reach them.', [], 2500));
+  }
+  function inviteNearby(p) {
+    nb.invited.add(p.id); renderNearby();
+    Hub.send(p.id, { k: 'ask' });
+  }
+  async function askJoin(hostId, name, room) {
+    openJoin();
+    nb.wantHost = hostId || '*';
+    joinStatus('busy', `Asking ${name || 'the host'} to let you in…`);
+    const d = { k: 'join' };
+    const ok = room ? await Hub.sendRoom(room, d) : await Hub.send(hostId, d);
+    if (!ok && current === 'scrJoin' && !joinPeer) {
+      nb.wantHost = null;
+      joinStatus('err', room ? `No open game with room code ${room}. Check the code, or ask the host to open their lobby.` : `Couldn't reach ${name || 'them'}. They may have left.`);
+    }
+  }
+  async function acceptJoin(id, name) {
+    const row = $('jr_' + id); if (row) { row.remove(); renderNearby(); }
+    if (G.role !== 'host') return;
+    toast(`Letting ${name} in…`, [], 3000);
+    let inv;
+    try { inv = await Net.createInvite(); } catch { Hub.send(id, { k: 'no', why: 'error' }); return; }
+    if (G.role !== 'host') { inv.kill(); return; }
+    nb.autoInv.set(inv, name);
+    const stop = Net.relayWait(inv.code, async (reply) => {
+      try { await Net.acceptReply(inv, reply); hostFallback(inv); } catch {}
+    });
+    if (!(await Hub.send(id, { k: 'invite', code: inv.code }))) { stop(); inv.kill(); nb.autoInv.delete(inv); toast(`${name} has gone.`, [], 3000); return; }
+    setTimeout(() => {
+      if (inv.open) return;
+      stop(); inv.kill(); nb.autoInv.delete(inv);
+      toast(`${name} couldn't connect. Ask them to try again.`, [], 5000);
+    }, 60000);
+  }
+  function addJoinReq(id, name) {
+    if ($('jr_' + id)) return;
+    const row = personRow({ id, n: name }, 'wants to join', [
+      ['Let in', () => acceptJoin(id, name)],
+      ['No', () => { row.remove(); renderNearby(); Hub.send(id, { k: 'no', why: 'declined' }); }, 'wave'],
+    ]);
+    row.id = 'jr_' + id;
+    $('joinReqs').appendChild(row);
+    renderNearby();
+    if (navigator.vibrate) navigator.vibrate(60);
+    if (current !== 'scrLobby') toast(`${name} wants to join your game`, [['Let in', () => acceptJoin(id, name)]], 15000);
+  }
+  Hub.on('msg', (m) => {
+    const d = m.d, name = m.n || 'Someone';
+    if (m.all) { if (d.k === 'chat' && typeof d.x === 'string') nbChatAdd(name, d.x.slice(0, 140)); return; }
+    if (d.k === 'wave') toast(`${name} waved at you 👋`, [['👋 Wave back', () => wave({ id: m.from, n: name })]]);
+    else if (d.k === 'ask') {
+      if (G.role === 'client' && Net.count()) return;           // already in a game
+      toast(`${name} invites you to their game`, [['Join', () => askJoin(m.from, name)]], 20000);
+    } else if (d.k === 'join') {
+      if (G.role !== 'host' || current === null) { Hub.send(m.from, { k: 'no', why: G.role === 'host' ? 'busy' : 'gone' }); return; }
+      if (nb.invited.has(m.from)) acceptJoin(m.from, name);       // we invited them: let them straight in
+      else addJoinReq(m.from, name);
+    } else if (d.k === 'invite') {
+      if (!nb.wantHost || (nb.wantHost !== '*' && nb.wantHost !== m.from) || typeof d.code !== 'string') return;
+      nb.wantHost = null;
+      if (current !== 'scrJoin') openJoin();
+      joinStatus('busy', `${name} let you in. Connecting…`);
+      applyInvite(d.code);
+    } else if (d.k === 'no') {
+      if (!nb.wantHost || (nb.wantHost !== '*' && nb.wantHost !== m.from)) return;
+      nb.wantHost = null;
+      joinStatus('err', d.why === 'busy' ? `${name} is in the middle of a match. Try again when it ends.`
+        : d.why === 'declined' ? `${name} said no this time.` : `${name} isn't hosting right now.`);
+    }
+  });
+  Hub.on('list', renderNearby);
+  Hub.on('room', renderNearby);
+  Hub.on('status', renderNearby);
+  $('btnRoomJoin').onclick = () => {
+    const code = $('inpRoom').value.replace(/\D/g, '');
+    if (!Hub.live) { toast('Room codes need internet. With no signal use Host / Join with a QR.', [], 4000); return; }
+    if (code.length !== 4) { toast('Room codes have 4 digits.', [], 2500); return; }
+    askJoin(null, 'room ' + code, code);
+  };
+  $('inpRoom').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnRoomJoin').click(); });
+
+  // nearby chat: everyone on this Wi-Fi, before anyone starts a game
+  const NB_QUICK = ['👋 Hi!', 'Anyone up for a game?', 'Join my room!', 'Which station?', 'GG', '😂'];
+  for (const q of NB_QUICK) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = q;
+    b.onclick = () => nbChatSend(q); $('nbQuick').appendChild(b);
+  }
+  function nbChatAdd(name, text, cls = '') {
+    const log = $('nbChatLog');
+    const d = document.createElement('div'); d.className = 'ln ' + cls;
+    if (cls === 'sys') d.textContent = text;
+    else { const b = document.createElement('b'); b.textContent = name; d.append(b, document.createTextNode(text)); }
+    log.appendChild(d);
+    while (log.children.length > 60) log.firstChild.remove();
+    log.scrollTop = log.scrollHeight;
+    if (cls) return;
+    if (!nb.chatOpen) {
+      nb.unread++; $('nbUnread').textContent = nb.unread; $('nbUnread').classList.remove('hidden');
+      if (current === 'scrMenu') toast(`${name}: ${text}`, [['Reply', openNbChat]], 5000);
+    }
+  }
+  function openNbChat() {
+    nb.chatOpen = true; nb.unread = 0; $('nbUnread').classList.add('hidden');
+    $('nbChatWrap').classList.remove('hidden');
+    if (!$('nbChatLog').children.length) nbChatAdd('', Hub.live ? 'Messages go to everyone nearby with the game open.' : 'Nearby chat needs internet. In a tunnel, chat inside a hotspot game instead.', 'sys');
+    $('nbChatLog').scrollTop = 1e6;
+  }
+  $('btnNbChat').onclick = () => {
+    if (nb.chatOpen) { nb.chatOpen = false; $('nbChatWrap').classList.add('hidden'); } else openNbChat();
+  };
+  async function nbChatSend(text) {
+    text = String(text).trim().slice(0, 140);
+    if (!text) return;
+    if (!Hub.live) { nbChatAdd('', 'Not sent: no internet.', 'sys'); return; }
+    nbChatAdd('You', text, 'me');
+    if (!(await Hub.chat({ k: 'chat', x: text }))) nbChatAdd('', 'Not sent, try again in a moment.', 'sys');
+  }
+  $('nbChatForm').onsubmit = (e) => { e.preventDefault(); nbChatSend($('nbChatIn').value); $('nbChatIn').value = ''; };
+  Hub.start();
 
   // ---------------- offline support (PWA) ----------------
   const pill = $('offlinePill');

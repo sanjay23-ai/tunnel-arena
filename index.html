@@ -163,6 +163,47 @@
   #chatForm { display:flex; gap:8px; padding:10px 12px 12px; }
   #chatInput { flex:1; min-width:0; font-size:16px; }
   #chatForm button { width:auto; margin:0; padding:0 16px; }
+  /* ---- Nearby players (online) ---- */
+  .nb { margin-top:14px; border:1px solid var(--line); border-radius:15px; background:rgba(8,11,16,.6); padding:11px 12px; }
+  .nbHead { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:800; letter-spacing:.3px; }
+  .nbHead .grow { flex:1; }
+  .live { width:9px; height:9px; border-radius:50%; background:#4b5563; flex:none; }
+  .live.on { background:var(--ok); box-shadow:0 0 0 0 rgba(74,222,128,.6); animation:livepulse 1.8s infinite; }
+  @keyframes livepulse { 70% { box-shadow:0 0 0 9px rgba(74,222,128,0); } 100% { box-shadow:0 0 0 0 rgba(74,222,128,0); } }
+  .nbList { margin-top:8px; display:flex; flex-direction:column; gap:6px; max-height:212px; overflow:auto; }
+  .nbP { display:flex; align-items:center; gap:10px; padding:7px 8px; border-radius:12px; background:#121821; border:1px solid #1e2632; animation:pop .2s ease-out; }
+  .nbP .av { width:34px; height:34px; border-radius:50%; flex:none; display:grid; place-items:center; font-weight:900; color:#0b0f15; font-size:15px; }
+  .nbP .who { flex:1; min-width:0; }
+  .nbP .who b { display:block; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .nbP .who small { color:var(--mut); font-size:12px; }
+  .nbP .who small.host { color:var(--acc2); }
+  .nbP button { width:auto; margin:0; padding:8px 12px; font-size:13px; border-radius:10px; flex:none; }
+  .nbP button.wave { background:#222a36; color:var(--txt); border:1px solid #2f394a; box-shadow:none; padding:8px 10px; }
+  .nbEmpty { color:var(--mut); font-size:13px; line-height:1.4; padding:6px 2px 2px; }
+  .nbRoom { display:flex; gap:8px; margin-top:9px; }
+  .nbRoom input { flex:1; min-width:0; letter-spacing:4px; font-weight:800; text-align:center; }
+  .nbRoom input:placeholder-shown { letter-spacing:normal; font-weight:400; }
+  .nbRoom button { width:auto; margin:0; flex:none; }
+  .roomTag { font-size:13px; font-weight:900; letter-spacing:2px; color:#1a1204; background:linear-gradient(180deg,var(--acc2),var(--acc)); padding:3px 9px; border-radius:9px; }
+  #nbChatWrap { margin-top:9px; border-top:1px solid var(--line); padding-top:9px; }
+  #nbChatLog { max-height:150px; overflow:auto; display:flex; flex-direction:column; gap:4px; font-size:14px; user-select:text; -webkit-user-select:text; }
+  #nbChatLog .ln b { color:var(--acc2); margin-right:5px; }
+  #nbChatLog .ln.me b { color:#93c5fd; }
+  #nbChatLog .ln.sys { color:var(--mut); font-size:12px; }
+  .nbQuick { display:flex; gap:6px; overflow-x:auto; margin-top:7px; padding-bottom:2px; }
+  .nbQuick button { width:auto; flex:none; margin:0; padding:6px 10px; font-size:13px; background:#1b222d; color:var(--txt); border:1px solid #2a3343; box-shadow:none; border-radius:20px; }
+  #nbChatForm { display:flex; gap:8px; margin-top:7px; }
+  #nbChatForm input { flex:1; min-width:0; }
+  #nbChatForm button { width:auto; margin:0; flex:none; }
+  .badge { background:var(--bad); color:#fff; font-size:11px; font-weight:900; border-radius:10px; padding:1px 6px; margin-left:4px; }
+  #joinReqs { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+  #joinReqs .nbP { border-color:rgba(245,165,36,.55); background:rgba(245,165,36,.08); }
+  #nbToasts { position:fixed; left:50%; top:calc(10px + env(safe-area-inset-top)); transform:translateX(-50%); z-index:70; display:flex; flex-direction:column; gap:8px; width:min(420px, calc(100vw - 20px)); pointer-events:none; }
+  #nbToasts .tst { pointer-events:auto; display:flex; align-items:center; gap:10px; background:rgba(14,18,25,.97); border:1px solid rgba(245,165,36,.5); border-radius:14px; padding:10px 12px; box-shadow:0 10px 30px rgba(0,0,0,.6); animation:pop .2s ease-out; font-size:14px; }
+  #nbToasts .tst span { flex:1; }
+  #nbToasts .tst button { width:auto; margin:0; padding:8px 12px; font-size:13px; flex:none; }
+  #nbToasts .tst button.x { background:transparent; color:var(--mut); box-shadow:none; padding:8px; }
+  .relayTag { font-size:11px; color:#fde68a; }
   #chatToasts { position:fixed; top:calc(64px + env(safe-area-inset-top)); right:calc(12px + env(safe-area-inset-right)); z-index:34; display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:min(320px, 60vw); pointer-events:none; }
   #chatToasts .cmsg { pointer-events:auto; margin:0; background:rgba(10,13,18,.88); border:1px solid var(--line); border-radius:12px; padding:6px 10px; text-align:left; animation:pop .2s ease-out; transition:opacity .4s; }
   #chatToasts .cmsg span { background:none; padding:0; }
@@ -218,6 +259,7 @@
   <form id="chatForm" autocomplete="off"><input id="chatInput" type="text" maxlength="120" placeholder="Message everyone…" enterkeyhint="send"><button type="submit">Send</button></form>
 </div>
 <div id="chatToasts"></div>
+<div id="nbToasts"></div>
 
 <!-- TAP TO PLAY: fullscreen + landscape need a tap (browsers block them otherwise) -->
 <div id="tapPlay" class="hidden">
@@ -232,7 +274,7 @@
 <div id="scrMenu" class="screen">
   <div class="card">
     <h1>TUNNEL <span>ARENA</span></h1>
-    <div class="sub">Offline team deathmatch for the train. No internet, no signal needed.</div>
+    <div class="sub">Meet the people on your train. Chat, team up and play, even in a tunnel with no signal.</div>
     <label for="inpName">Your name</label>
     <input id="inpName" type="text" maxlength="14" placeholder="Player" autocomplete="off">
     <label>Primary weapon <span style="text-transform:none;color:#6b7686">(+ P-9 pistol &amp; 2 frags)</span></label>
@@ -241,6 +283,17 @@
     <div class="row">
       <button id="btnHost" class="sec">📡 Host match</button>
       <button id="btnJoin" class="sec">🔗 Join match</button>
+    </div>
+    <div class="nb" id="nbMenu">
+      <div class="nbHead"><span class="live" id="nbLive"></span><span class="grow">Nearby players</span><span class="chip" id="nbCount">…</span></div>
+      <div class="nbList" id="nbList"></div>
+      <div class="nbRoom"><input id="inpRoom" type="text" inputmode="numeric" maxlength="4" placeholder="Room code" autocomplete="off"><button id="btnRoomJoin" class="sec small">Join room</button></div>
+      <button id="btnNbChat" class="ghost small">💬 Chat with people nearby<span id="nbUnread" class="badge hidden"></span></button>
+      <div id="nbChatWrap" class="hidden">
+        <div id="nbChatLog"></div>
+        <div class="nbQuick" id="nbQuick"></div>
+        <form id="nbChatForm" autocomplete="off"><input id="nbChatIn" type="text" maxlength="140" placeholder="Say hi to your carriage…"><button class="small">Send</button></form>
+      </div>
     </div>
     <button id="btnHelp" class="ghost">🚇 How to play together underground</button>
     <div id="secureWarn" class="banner hidden"></div>
@@ -280,8 +333,14 @@
 <div id="scrLobby" class="screen hidden">
   <div class="card">
     <h2 id="lobbyTitle">📡 Your lobby <span id="lobbyCount" class="chip">0 friends</span></h2>
-    <div class="sub" id="lobbySub">Keep your hotspot on. Friends need to join it before you invite them.</div>
-    <button id="btnInvite">＋ Invite a friend</button>
+    <div class="sub" id="lobbySub">Online: nearby players can tap <b>Join</b> or type your room code. No signal: turn your hotspot on and invite with a QR.</div>
+    <div id="roomLine" class="hint hidden">Room code <span class="roomTag" id="roomCode"></span> · friends type it under <b>Nearby players</b></div>
+    <div id="joinReqs"></div>
+    <button id="btnInvite">＋ Invite with QR (works offline)</button>
+    <div class="nb hidden" id="nbLobby">
+      <div class="nbHead"><span class="live on"></span><span class="grow">Invite someone nearby</span></div>
+      <div class="nbList" id="nbLobbyList"></div>
+    </div>
     <div class="teams">
       <div class="team blue"><h3 style="color:#93c5fd">BLUE</h3><div id="listBlue"></div></div>
       <div class="team red"><h3 style="color:#fca5a5">RED</h3><div id="listRed"></div></div>

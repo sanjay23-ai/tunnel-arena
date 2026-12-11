@@ -25,38 +25,53 @@ const Net = (() => {
     const pc = new RTCPeerConnection(RTC_CFG);
     const rel = pc.createDataChannel('rel', { negotiated: true, id: 0 });
     const fast = pc.createDataChannel('fast', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
-    const peer = { key, pc, rel, fast, open: false, closed: false, pid: null, code: '', rtt: 0, lastSeen: 0, pingT: 0 };
+    const peer = { key, pc, rel, fast, open: false, closed: false, pid: null, code: '', rtt: 0, lastSeen: 0, pingT: 0, viaRelay: false, pipe: null };
 
     const onMsg = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       peer.lastSeen = performance.now();
       if (m.t === '_p') { send(peer, { t: '_q', ts: m.ts }); return; }     // ping → pong
       if (m.t === '_q') { peer.rtt = Math.round(performance.now() - m.ts); return; }
+      if (m.t === '_bye') { peer.kill(); return; }
       handlers.message(peer, m);
     };
+    peer.onMsg = onMsg;
     rel.onmessage = onMsg;
     fast.onmessage = onMsg;
-    rel.onopen = () => {
+    const opened = () => {
+      if (peer.open || peer.closed) return;
       peer.open = true; peer.lastSeen = performance.now(); peers.set(key, peer);
+      if (!peer.viaRelay) closePipe(peer, false);        // direct link works: the relay isn't needed
       send(peer, { t: '_p', ts: performance.now() });
-      peer.pingT = setInterval(() => send(peer, { t: '_p', ts: performance.now() }), 2000);
+      peer.pingT = setInterval(() => {
+        send(peer, { t: '_p', ts: performance.now() });
+        // relay: no answer for 15 s (server or friend gone) → give up
+        if (peer.viaRelay && performance.now() - peer.lastSeen > 15000) dead();
+      }, 2000);
       handlers.open(peer);
     };
+    peer.opened = opened;
+    rel.onopen = opened;
 
     const dead = () => {
       if (peer.closed) return;
       peer.closed = true;
       clearInterval(peer.pingT);
       peers.delete(key);
+      closePipe(peer, true);
       try { pc.close(); } catch {}
       if (peer.open) handlers.close(peer);
     };
     peer.kill = dead;
-    rel.onclose = dead;
+    // While a relay is on standby a failed direct link isn't the end: the relay takes over.
+    const standby = () => peer.pipe && !peer.open;
+    rel.onclose = () => { if (!standby() && !peer.viaRelay) dead(); };
     let dcTimer = null;
     pc.onconnectionstatechange = () => {
+      if (peer.viaRelay) return;
       const s = pc.connectionState;
       handlers.state(peer, s);
+      if (standby() && (s === 'failed' || s === 'disconnected')) return;
       if (s === 'failed' || s === 'closed') dead();
       else if (s === 'disconnected') {
         clearTimeout(dcTimer);           // tunnel blips / hotspot hiccups: give it 10 s to recover
@@ -280,7 +295,6 @@ const Net = (() => {
       });
       peer.code = await encode('answer', peer.pc.localDescription.sdp);
       peer.inviteCode = extract(text);
-      peer.sameNet = sameNet(o.s, peer.pc.localDescription.sdp);
     } catch (e) { peer.kill(); throw noNet(e); }
     return peer;
   }
@@ -289,14 +303,6 @@ const Net = (() => {
     const a = await decode(text);
     if (a.t !== 'a') throw new Error('That is an invite code. Scan your friend\'s REPLY instead.');
     await peer.pc.setRemoteDescription({ type: 'answer', sdp: a.s });
-    return sameNet(a.s, peer.pc.localDescription.sdp);
-  }
-  // Are both phones on the same Wi-Fi/hotspot? Compares the IPv4 networks (/24)
-  // in both codes. null = can't tell (addresses hidden as mDNS names).
-  function sameNet(sdpA, sdpB) {
-    const nets = (sdp) => [...sdp.matchAll(/^a=candidate:\S+ 1 udp \d+ (\d+\.\d+\.\d+)\.\d+ \d+ typ host/gim)].map((m) => m[1]);
-    const a = nets(sdpA), b = nets(sdpB);
-    return a.length && b.length ? a.some((n) => b.includes(n)) : null;
   }
 
   // A link the phone's normal camera app can open too (fallback when the
@@ -351,6 +357,90 @@ const Net = (() => {
     return () => { stopped = true; };
   }
 
+  // ---------- internet relay fallback ----------
+  // Some Wi-Fi (trains, cafés, offices) blocks phones from talking to each other,
+  // so the direct link never opens even though both phones are "on the same Wi-Fi".
+  // While online, the game then travels through our server instead:
+  //  • the friend keeps a standby stream open from the moment it replies,
+  //  • if the host's direct link isn't up after a few seconds the host joins the
+  //    same stream; the server tells both sides "up" and both switch over.
+  const pipeKey = (inviteCode) => inviteCode.slice(4, 44).replace(/[^\w-]/g, '');
+  const pipeUrl = (p) => './__pipe?k=' + encodeURIComponent(p.key) + '&s=' + p.side;
+  function openPipe(peer, inviteCode, side) {
+    if (peer.pipe || peer.closed || typeof EventSource === 'undefined') return false;
+    const p = peer.pipe = { key: pipeKey(inviteCode), side, q: [], busy: false, downT: 0, es: null };
+    if (p.key.length < 16) { peer.pipe = null; return false; }
+    p.es = new EventSource(pipeUrl(p));
+    p.es.onmessage = (e) => {
+      let d; try { d = JSON.parse(e.data); } catch { return; }
+      if (Array.isArray(d)) {
+        if (peer.viaRelay) for (const s of d) if (typeof s === 'string') peer.onMsg({ data: s });
+        return;
+      }
+      if (d._ === 'up') {
+        clearTimeout(p.downT);
+        if (!peer.viaRelay && !peer.closed) switchToRelay(peer);
+      } else if (d._ === 'down' && peer.viaRelay) {
+        clearTimeout(p.downT);                       // friend's stream dropped: 10 s to come back
+        p.downT = setTimeout(() => peer.kill(), 10000);
+      }
+    };
+    return true;
+  }
+  function switchToRelay(peer) {
+    const wasOpen = peer.open;
+    peer.viaRelay = true;
+    try { peer.pc.close(); } catch {}
+    const chan = (fast) => ({
+      readyState: 'open',
+      send(s) {
+        const p = peer.pipe; if (!p) return;
+        // unreliable channel: only the newest message of each kind matters
+        if (fast) { const t = s.slice(0, 12); p.q = p.q.filter((b) => !(b.fast && b.s.slice(0, 12) === t)); }
+        p.q.push({ s, fast });
+        if (p.q.length > 400) p.q.splice(0, p.q.length - 400);
+        flushPipe(peer);
+      },
+    });
+    peer.rel = chan(false); peer.fast = chan(true);
+    handlers.state(peer, 'relay');
+    if (!wasOpen) peer.opened();
+  }
+  async function flushPipe(peer) {
+    const p = peer.pipe;
+    if (!p || p.busy || !p.q.length) return;
+    p.busy = true;
+    const batch = p.q; p.q = [];
+    try {
+      const r = await fetch(pipeUrl(p), { method: 'POST', body: JSON.stringify(batch.map((b) => b.s)), ...withTimeout(8000) });
+      if (!r.ok) throw new Error(r.status);
+    } catch {
+      if (peer.pipe !== p) return;
+      p.q = batch.filter((b) => !b.fast).concat(p.q);             // resend the important ones
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    p.busy = false;
+    if (peer.pipe === p) flushPipe(peer);
+  }
+  function closePipe(peer, bye) {
+    const p = peer.pipe; if (!p) return;
+    peer.pipe = null;
+    clearTimeout(p.downT);
+    try { p.es.close(); } catch {}
+    if (bye && peer.viaRelay) fetch(pipeUrl(p), { method: 'POST', body: JSON.stringify([JSON.stringify({ t: '_bye' })]), keepalive: true }).catch(() => {});
+  }
+  // FRIEND: right after replying, wait on the relay in case the direct link is blocked.
+  async function relayStandby(peer) {
+    if (!peer.inviteCode || !(await relayAvailable())) return false;
+    return openPipe(peer, peer.inviteCode, 'f');
+  }
+  // HOST: the direct link didn't open in time → move this friend onto the relay.
+  async function relayFallback(peer) {
+    if (peer.open || peer.closed || !peer.code || !(await relayAvailable())) return false;
+    return openPipe(peer, peer.code, 'h');
+  }
+  const isRelayed = (peer) => !!(peer && peer.viaRelay);
+
   // ---------- sending ----------
   function send(peer, msg, fast = false) {
     const ch = fast ? peer.fast : peer.rel;
@@ -369,12 +459,12 @@ const Net = (() => {
   function count() { return peers.size; }
   function byPid(pid) { for (const p of peers.values()) if (p.pid === pid) return p; return null; }
   function closeAll() {
-    for (const p of [...peers.values()]) { p.closed = true; clearInterval(p.pingT); try { p.pc.close(); } catch {} }
+    for (const p of [...peers.values()]) { p.closed = true; clearInterval(p.pingT); closePipe(p, true); try { p.pc.close(); } catch {} }
     peers.clear();
   }
 
   return { on, createInvite, acceptInvite, acceptReply, send, broadcast, first, count, byPid, closeAll, peers,
-    extract, kindOf, link, relayAvailable, relayPost, relayWait, _codec: { pack, unpack, encode, decode } };
+    extract, kindOf, link, relayAvailable, relayPost, relayWait, relayStandby, relayFallback, isRelayed, get relayOk() { return relayOk === true; }, _codec: { pack, unpack, encode, decode } };
 })();
 
 /* =========================================================================
@@ -475,3 +565,58 @@ const QR = {
     if (this._stream) { this._stream.getTracks().forEach((t) => t.stop()); this._stream = null; }
   },
 };
+
+/* =========================================================================
+   Hub — "Nearby players" while online (server: tools/hub.mjs)
+   -------------------------------------------------------------------------
+   Everyone with the game open on the same Wi-Fi (same public address) sees
+   each other: name, what they're doing, a room code when hosting. They can
+   wave, chat, and ask to join. Offline (in the tunnel) this simply stays off
+   and the hotspot + QR flow is used.
+   ========================================================================= */
+const Hub = (() => {
+  const on = { list() {}, msg() {}, room() {}, status() {} };
+  let id = sessionStorage.getItem('ta_hub');
+  if (!id) { id = 'u' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join(''); sessionStorage.setItem('ta_hub', id); }
+  let es = null, live = false, list = [], room = null, pid = null;   // pid: our public id
+  const state = { n: '', st: 'menu' };
+  const url = './__hub?id=' + id;
+  const post = (body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  async function start() {
+    if (es || typeof EventSource === 'undefined' || location.protocol === 'file:') return;
+    if (!(await Net.relayAvailable())) { on.status(false); return; }
+    es = new EventSource(url);
+    es.onopen = () => { live = true; on.status(true); push(); };
+    es.onerror = () => { if (live) { live = false; on.status(false); } };
+    es.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t === 'list') { list = m.l.filter((p) => p.id !== pid); on.list(list); }
+      else if (m.t === 'me') { room = m.room; pid = m.pid; list = list.filter((p) => p.id !== pid); on.room(room); }
+      else if (m.t === 'msg' && m.d && typeof m.d === 'object') on.msg(m);
+    };
+  }
+  let pushT = 0;
+  function push() {
+    clearTimeout(pushT);
+    pushT = setTimeout(async () => {
+      if (!live) return;
+      try {
+        const r = await post({ set: state });
+        if (r.ok) { const j = await r.json(); if (j.room !== room) { room = j.room; on.room(room); } }
+      } catch {}
+    }, 120);
+  }
+  function set(patch) {
+    let changed = false;
+    for (const k in patch) if (state[k] !== patch[k]) { state[k] = patch[k]; changed = true; }
+    if (changed) push();
+  }
+  async function send(to, d) { if (!live) return false; try { return (await post({ to, d })).ok; } catch { return false; } }
+  async function sendRoom(code, d) { if (!live) return false; try { return (await post({ room: String(code), d })).ok; } catch { return false; } }
+  async function chat(d) { if (!live) return false; try { return (await post({ all: 1, d })).ok; } catch { return false; } }
+  return {
+    on(ev, fn) { on[ev] = fn; }, start, set, send, sendRoom, chat,
+    get live() { return live; }, get list() { return list; }, get room() { return room; }, get pid() { return pid; },
+  };
+})();

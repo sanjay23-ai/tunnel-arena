@@ -24,6 +24,13 @@ In Practice, bots get random primaries and fight to suit them: shotgun bots rush
 - **Pairing = QR codes.** The host shows an invite QR, the friend scans it and shows back a reply QR, and the host scans that. You do this once per friend.
 - **Host-authoritative.** The host phone handles HP, kills, score, respawns and bots. Each player moves their own soldier, and the game syncs at 20 Hz.
 
+## While online: Nearby players and the relay
+- **Nearby players.** Everyone with the game open on the same Wi-Fi (same public address) sees each other on the menu. They can wave 👋, chat with the whole carriage, and tap **Join** on someone who is hosting. The host taps **Let in**, and the invite and reply go through the server, so nobody scans anything.
+- **Room codes.** A host also gets a 4-digit code. Typing it under Nearby players works from any network.
+- **Relay fallback.** Many public Wi-Fi networks (trains, cafés, offices) block phones from talking to each other, so the direct link never opens. While online, if the direct link isn't up after 4 s the game sends its traffic through the server (`/__pipe`) instead. The status then says "Connected through the internet relay".
+- **Offline** none of this is needed: hotspot + QR works as before.
+- Server side: `tools/hub.mjs`, in memory only. Others only see a random public id, never the id a phone connects with. Pipes are created only by an open stream, and their queues are capped at 32 KB.
+
 ## Files
 | File | What it does |
 |---|---|
@@ -32,7 +39,7 @@ In Practice, bots get random primaries and fight to suit them: shotgun bots rush
 | `net.js` | Offline WebRTC, compressed signalling codes, QR draw and scan |
 | `ui.js` | Connects the screens and network events to the game |
 | `sw.js` + `manifest.webmanifest` | PWA, so it's cached for offline play after one visit |
-| `server.mjs`, `tools/pair.mjs` | Production server + one-scan pairing relay |
+| `server.mjs`, `tools/pair.mjs`, `tools/hub.mjs` | Production server, one-scan pairing mailbox, Nearby players hub + game relay |
 | `tools/dev-server.mjs`, `tools/devlog.js` | Phone testing server with remote logging |
 | `vendor/` | `qrcode-generator` (MIT) and `jsQR` (Apache-2.0), bundled so they work offline |
 
@@ -72,8 +79,9 @@ node tools/dev-server.mjs cert.pem key.pem 3443 phone-log.jsonl
 - **Chat:** once anyone is connected, a green 💬 button appears top-right. Tap a quick phrase or type a message. It works in the lobby and during a match, all over the same hotspot with no internet.
 
 ## Known limits (MVP)
-- Each phone needs to be on the **same hotspot/Wi-Fi**. Bluetooth isn't available to web apps.
-- Hotspot phones on some carriers isolate clients. If pairing times out, try a different phone as the hotspot.
+- Offline, each phone needs to be on the **same hotspot**. Websites can't use Bluetooth to find or connect to other phones (iPhone Safari has no Web Bluetooth at all), so true Bluetooth play needs a native app.
+- Online, Wi-Fi that isolates clients is handled by the relay. Offline, a hotspot that isolates clients can't be worked around: try a different phone as the hotspot.
+- "Nearby" means "same public internet address". Phones on mobile data each have their own, so they use a room code instead.
 - The in-game camera only works over **https://** (or localhost). Over plain http the menu shows a warning and you pair with Share / Copy instead.
 - Pairing codes are compact (~100 characters), and each QR is a link (`…/#c=TA2…`). If the in-game camera won't open, the phone's own camera app or Google Lens can scan it. Share (Quick Share / AirDrop) works offline too.
 - The camera stays on briefly while a code is made. Without it, browsers hide the phone's real hotspot address behind a `.local` name, which phone hotspots often can't resolve.
@@ -81,4 +89,4 @@ node tools/dev-server.mjs cert.pem key.pem 3443 phone-log.jsonl
 - There's no mid-match joining, and there are no floor pickups yet (loadouts only).
 
 ## Next steps
-Weapon pickups and attachments, armour and health kits, a second map, crouch/peek, a host migration option, and an Android build via Capacitor with Wi-Fi Direct for hotspot-free play.
+Weapon pickups and attachments, armour and health kits, a second map, crouch/peek, a host migration option, and an Android app (Capacitor + Google Nearby Connections) for real Bluetooth / Wi-Fi Direct discovery and play with no hotspot.

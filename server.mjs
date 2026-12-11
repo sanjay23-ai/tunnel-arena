@@ -5,11 +5,14 @@
 // • Serves ONLY the game's own files (allow-list below).
 // • /__pair: one-scan pairing while phones are online. Offline in the tunnel the
 //   game falls back to the two-way QR scan by itself.
+// • /__hub: "Nearby players" + room codes; /__pipe: relays game traffic when the
+//   Wi-Fi blocks phones from talking to each other (see tools/hub.mjs).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handlePair } from './tools/pair.mjs';
+import { handleHub, handlePipe } from './tools/hub.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 8000;
@@ -32,6 +35,8 @@ http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400).end(); return; }
   if (url.pathname === '/__pair') { handlePair(req, res, url); return; }
+  if (url.pathname === '/__hub') { handleHub(req, res, url); return; }
+  if (url.pathname === '/__pipe') { handlePipe(req, res, url); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SECURITY).end(); return; }
   if (url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return; }
   const rel = url.pathname === '/' ? '/index.html' : url.pathname;
