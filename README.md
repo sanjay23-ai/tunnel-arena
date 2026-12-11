@@ -47,10 +47,14 @@ PORT=8000 node server.mjs          # or: npm start
 **HTTPS is required.** Phones only allow the camera (QR scanning) and the offline cache on https.
 
 ### Deploy on exe.dev
+**Live:** https://tunnel-arena.exe.xyz/ (public). To ship an update, commit it, then run `sh tools/deploy-exe.sh`.
+
+First-time setup:
 ```bash
 ssh exe.dev new                                    # create a VM; note its name <vm> → https://<vm>.exe.xyz
-ssh <vm>.exe.xyz 'git clone https://github.com/<you>/tunnel-arena.git'
-ssh <vm>.exe.xyz 'cd tunnel-arena && PORT=8000 nohup node server.mjs > server.log 2>&1 &'
+ssh <vm>.exe.xyz 'sudo apt-get install -y nodejs'     # Node 18+, no npm packages needed
+git archive HEAD | ssh <vm>.exe.xyz 'mkdir -p ~/tunnel-arena && tar xf - -C ~/tunnel-arena'
+# then run server.mjs as a systemd service (PORT=8000, Restart=always)
 ssh exe.dev share port <vm> 8000                   # route https://<vm>.exe.xyz to the server
 ssh exe.dev share set-public <vm>                  # let anyone open it (VMs are private by default)
 ```
