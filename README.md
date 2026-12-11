@@ -24,6 +24,17 @@ In Practice, bots get random primaries and fight to suit them: shotgun bots rush
 - **Pairing = QR codes.** The host shows an invite QR, the friend scans it and shows back a reply QR, and the host scans that. You do this once per friend.
 - **Host-authoritative.** The host phone handles HP, kills, score, respawns and bots. Each player moves their own soldier, and the game syncs at 20 Hz.
 
+## Android app: Bluetooth, no internet
+The app (`android/`, built with Capacitor) is the same game plus a Bluetooth mesh, using Google Nearby Connections (Bluetooth, BLE and Wi-Fi Direct):
+- **Profile = log in.** First launch asks for a name, avatar, colour and status. It stays on the phone; people nearby see it.
+- **Nearby.** Phones with the app open find each other on their own, with no internet or hotspot. Phones link to up to 6 neighbours and pass messages on for up to 4 phones, so a whole carriage connects.
+- **Channels + direct messages.** #carriage, #games, #meetups, #help, plus any channel someone creates. Messages hop phone to phone. History is kept on each phone (150 messages per chat).
+- **Play.** Host a match, and people next to you tap **Join**, then you tap **Let in**. The game runs over the Bluetooth link between the two phones.
+- Android only: iPhones don't allow this kind of Bluetooth from other apps without a Mac-built iOS app. iPhones use the website (hotspot + QR, or Nearby while online).
+
+Build: GitHub Actions (`.github/workflows/android.yml`) builds `tunnel-arena.apk` on every push, so nothing big needs installing locally. `tools/deploy-exe.sh` puts it on the website at `/tunnel-arena.apk`. Local build, if you have the Android SDK: `node tools/build-www.mjs && npx cap sync android && cd android && ./gradlew assembleDebug`.
+Native code: `android/app/src/main/java/com/tunnelarena/app/NearbyPlugin.java`. Mesh logic: `mesh.js`. Test the mesh in a browser with no phones: open `/?sim=A`, `/?sim=B`… in tabs of one browser. `&near=B` limits who a tab can hear, to test hops.
+
 ## While online: Nearby players and the relay
 - **Nearby players.** Everyone with the game open on the same Wi-Fi (same public address) sees each other on the menu. They can wave 👋, chat with the whole carriage, and tap **Join** on someone who is hosting. The host taps **Let in**, and the invite and reply go through the server, so nobody scans anything.
 - **Room codes.** A host also gets a 4-digit code. Typing it under Nearby players works from any network.
@@ -39,6 +50,8 @@ In Practice, bots get random primaries and fight to suit them: shotgun bots rush
 | `net.js` | Offline WebRTC, compressed signalling codes, QR draw and scan |
 | `ui.js` | Connects the screens and network events to the game |
 | `sw.js` + `manifest.webmanifest` | PWA, so it's cached for offline play after one visit |
+| `mesh.js` | People nearby, channels, DMs: Bluetooth mesh (app) or online hub (website) |
+| `android/`, `capacitor.config.json`, `tools/build-www.mjs` | The Android app |
 | `server.mjs`, `tools/pair.mjs`, `tools/hub.mjs` | Production server, one-scan pairing mailbox, Nearby players hub + game relay |
 | `tools/dev-server.mjs`, `tools/devlog.js` | Phone testing server with remote logging |
 | `vendor/` | `qrcode-generator` (MIT) and `jsQR` (Apache-2.0), bundled so they work offline |
@@ -79,7 +92,8 @@ node tools/dev-server.mjs cert.pem key.pem 3443 phone-log.jsonl
 - **Chat:** once anyone is connected, a green 💬 button appears top-right. Tap a quick phrase or type a message. It works in the lobby and during a match, all over the same hotspot with no internet.
 
 ## Known limits (MVP)
-- Offline, each phone needs to be on the **same hotspot**. Websites can't use Bluetooth to find or connect to other phones (iPhone Safari has no Web Bluetooth at all), so true Bluetooth play needs a native app.
+- Website, offline: each phone needs to be on the **same hotspot**. Websites can't use Bluetooth to find or connect to phones; that's what the Android app is for.
+- App: messages are not end-to-end encrypted, and phones in between pass them on (a DM's text is readable by the phones that forward it). Bluetooth range is roughly 10–30 m per hop.
 - Online, Wi-Fi that isolates clients is handled by the relay. Offline, a hotspot that isolates clients can't be worked around: try a different phone as the hotspot.
 - "Nearby" means "same public internet address". Phones on mobile data each have their own, so they use a room code instead.
 - The in-game camera only works over **https://** (or localhost). Over plain http the menu shows a warning and you pair with Share / Copy instead.
@@ -89,4 +103,4 @@ node tools/dev-server.mjs cert.pem key.pem 3443 phone-log.jsonl
 - There's no mid-match joining, and there are no floor pickups yet (loadouts only).
 
 ## Next steps
-Weapon pickups and attachments, armour and health kits, a second map, crouch/peek, a host migration option, and an Android app (Capacitor + Google Nearby Connections) for real Bluetooth / Wi-Fi Direct discovery and play with no hotspot.
+Weapon pickups and attachments, armour and health kits, a second map, crouch/peek, a host migration option, an iOS app (MultipeerConnectivity, needs a Mac), end-to-end encrypted DMs, and Play Store release signing.

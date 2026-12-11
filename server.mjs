@@ -16,10 +16,10 @@ import { handleHub, handlePipe } from './tools/hub.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 8000;
-const PUBLIC = new Set(['/index.html', '/game.js', '/net.js', '/ui.js', '/sw.js', '/manifest.webmanifest',
+const PUBLIC = new Set(['/index.html', '/game.js', '/net.js', '/mesh.js', '/ui.js', '/tunnel-arena.apk', '/sw.js', '/manifest.webmanifest',
   '/vendor/qrcode.js', '/vendor/jsQR.js', '/icons/icon-192.png', '/icons/icon-512.png']);
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.apk': 'application/vnd.android.package-archive' };
 // The service worker does the offline caching; make sure browsers always see the latest.
 const FRESH = new Set(['/index.html', '/sw.js', '/manifest.webmanifest']);
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',

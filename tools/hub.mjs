@@ -49,7 +49,7 @@ const STATES = new Set(['menu', 'host', 'join', 'play']);
 
 function groupList(g) {
   const l = [];
-  for (const c of clients.values()) if (c.g === g && c.res) l.push({ id: c.pid, n: c.n, st: c.st, room: c.st === 'host' ? c.room : undefined });
+  for (const c of clients.values()) if (c.g === g && c.res) l.push({ id: c.pid, n: c.n, p: c.p, st: c.st, room: c.st === 'host' ? c.room : undefined });
   return l;
 }
 function pushList(g) {
@@ -105,6 +105,12 @@ export function handleHub(req, res, url) {
     if (m.set) {
       if (typeof m.set.n === 'string') c.n = m.set.n.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14);
       if (STATES.has(m.set.st)) c.st = m.set.st;
+      const pp = m.set.p;
+      if (pp && typeof pp === 'object') c.p = {          // avatar emoji, colour, status line
+        e: typeof pp.e === 'string' ? [...pp.e].slice(0, 2).join('') : '',
+        c: /^#[0-9a-f]{6}$/i.test(pp.c) ? pp.c : '',
+        s: typeof pp.s === 'string' ? pp.s.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40) : '',
+      };
       if (c.st === 'host' && !c.room) c.room = newRoom(c.pid);     // kept for the whole visit
       pushList(c.g);
       res.writeHead(200, { ...NO, 'Content-Type': 'application/json' }).end(JSON.stringify({ room: c.room }));

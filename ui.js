@@ -2,7 +2,7 @@
 /* UI glue: menus, lobby, QR pairing, end screen */
 (() => {
   const $ = (id) => document.getElementById(id);
-  const screens = ['scrMenu', 'scrHelp', 'scrLobby', 'scrInvite', 'scrJoin', 'scrScan', 'scrRelay', 'scrEnd'];
+  const screens = ['scrMenu', 'scrHelp', 'scrLobby', 'scrInvite', 'scrJoin', 'scrScan', 'scrRelay', 'scrEnd', 'scrChat', 'scrProfile'];
   let current = 'scrMenu';
   const show = (id) => {
     current = id;
@@ -332,17 +332,17 @@
           invStatus('ok', Net.isRelayed(peer) ? 'Connected through the internet relay ✓ (this Wi-Fi blocks direct links)' : 'Connected directly ✓');
         }
         lobbyCount();
-      } else if (nb.autoInv.has(peer)) {
-        const n = nb.autoInv.get(peer); nb.autoInv.delete(peer);
+      } else if (S.autoInv.has(peer)) {
+        const n = S.autoInv.get(peer); S.autoInv.delete(peer);
         if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
-        toast(`${n} joined your game` + (Net.isRelayed(peer) ? ' (through the internet relay)' : ' ✓'));
+        toast(`${n} joined your game` + (Net.isRelayed(peer) ? ' (through the internet relay)' : peer.virtual ? ' over Bluetooth ✓' : ' ✓'));
         lobbyCount();
       }
     } else if (peer === joinPeer) {
       $('joinStep2').classList.add('hidden');
       setSteps('joinSteps', 3);
       if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
-      joinStatus('ok', (Net.isRelayed(peer) ? 'Connected through the internet relay ✓' : 'Connected directly ✓') + ' Waiting for the host to start…');
+      joinStatus('ok', (Net.isRelayed(peer) ? 'Connected through the internet relay ✓' : peer.virtual ? 'Connected over Bluetooth ✓' : 'Connected directly ✓') + ' Waiting for the host to start…');
       Game.clientJoined(peer, myName());
     }
   });
@@ -508,19 +508,23 @@
   $('btnEndLobby').onclick = () => { Game.hostBackToLobby(); show('scrLobby'); };
   $('btnEndMenu').onclick = () => { Game.leave(); show('scrMenu'); };
 
-  // ---------------- nearby players (online) ----------------
-  // Everyone on the same Wi-Fi with the game open shows up here. Tap Join on a
-  // host (or type their room code) → the host taps "Let in" → the invite and the
-  // reply travel through the server, so nobody has to scan anything.
-  const COLORS = ['#f5a524', '#60a5fa', '#f87171', '#4ade80', '#c084fc', '#fb923c', '#22d3ee', '#facc15'];
-  const colorOf = (id) => COLORS[[...id].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
+  // ======================================================================
+  //  Social: profile, Nearby, Channels, direct messages, joining games.
+  //  Runs on Mesh (mesh.js): Bluetooth in the Android app, the online hub on
+  //  the website. Game joins: tap Join → host taps "Let in" → connected.
+  // ======================================================================
+  const S = { tab: Mesh.isBt ? 'Nearby' : 'Play', wantHost: null, invited: new Set(), autoInv: new Map(), waved: new Map(), open: null };
   const ST_TXT = { menu: 'on the menu', host: 'hosting a game', join: 'joining a game', play: 'in a match' };
-  const nb = { wantHost: null, invited: new Set(), autoInv: new Map(), chatOpen: false, unread: 0, waved: new Map() };
   const hubState = () => current === null ? 'play' : G.role === 'host' ? 'host' : (G.role === 'client' || current === 'scrJoin') ? 'join' : 'menu';
   function syncHub() {
-    if (G.role !== 'host') { nb.invited.clear(); $('joinReqs').innerHTML = ''; }
-    Hub.set({ n: myName(), st: hubState() });
+    if (G.role !== 'host') { S.invited.clear(); $('joinReqs').innerHTML = ''; }
+    Mesh.setState(hubState());
     renderNearby();
+  }
+  function avatar(p, cls = 'av') {
+    const d = document.createElement('div'); d.className = cls;
+    d.style.background = p.c || '#94a0b2'; d.textContent = p.e || '🙂';
+    return d;
   }
   function toast(text, actions = [], ms = 8000) {
     const box = $('nbToasts');
@@ -538,94 +542,170 @@
   }
   function personRow(p, sub, buttons, subCls = '') {
     const d = document.createElement('div'); d.className = 'nbP';
-    const av = document.createElement('div'); av.className = 'av'; av.style.background = colorOf(p.id);
-    av.textContent = (p.n || '?').trim().charAt(0).toUpperCase() || '?';
     const who = document.createElement('div'); who.className = 'who';
     const b = document.createElement('b'); b.textContent = p.n || 'Player';
     const sm = document.createElement('small'); sm.textContent = sub; if (subCls) sm.className = subCls;
-    who.append(b, sm); d.append(av, who);
+    who.append(b, sm); d.append(avatar(p), who);
     for (const [label, fn, cls, dis] of buttons) {
       const btn = document.createElement('button'); btn.textContent = label; if (cls) btn.className = cls;
       btn.disabled = !!dis; btn.onclick = fn; d.appendChild(btn);
     }
     return d;
   }
-  function renderNearby() {
-    const live = Hub.live, list = Hub.list;
-    $('nbLive').classList.toggle('on', live);
-    $('nbCount').textContent = !live ? 'offline' : list.length ? `${list.length} here` : 'just you';
-    $('nbCount').className = 'chip' + (live && list.length ? ' ok' : '');
-    const el = $('nbList'); el.innerHTML = '';
-    if (!live) {
-      el.innerHTML = '<div class="nbEmpty">No internet right now, which is normal in a tunnel. Play over a hotspot: <b>Host match</b> on one phone, <b>Join match</b> on the other, and scan the QR.</div>';
-    } else if (!list.length) {
-      el.innerHTML = '<div class="nbEmpty">No one else here yet. Anyone on this Wi-Fi who opens the game appears here. Share the link, or host a game and tell people your room code.</div>';
-    } else {
-      for (const p of [...list].sort((a, b) => (b.st === 'host') - (a.st === 'host'))) {
-        const host = p.st === 'host';
-        el.appendChild(personRow(p, host ? `hosting · room ${p.room}` : ST_TXT[p.st] || '', host
-          ? [['Join', () => askJoin(p.id, p.n)]]
-          : [['👋', () => wave(p), 'wave']], host ? 'host' : ''));
-      }
+
+  // ---------------- tabs ----------------
+  function setTab(t) {
+    S.tab = t;
+    for (const x of ['Nearby', 'Channels', 'Play', 'Me']) $('tab' + x).classList.toggle('hidden', x !== t);
+    for (const b of $('tabbar').children) b.classList.toggle('on', b.dataset.tab === t);
+    if (t === 'Channels') renderChannels();
+    if (t === 'Me') renderMe();
+    $('scrMenu').scrollTop = 0;
+  }
+  for (const b of $('tabbar').children) b.onclick = () => setTab(b.dataset.tab);
+
+  // ---------------- profile ("log in") ----------------
+  let draft = Mesh.profile;
+  function renderProfile() {
+    $('profAv').textContent = draft.e; $('profAv').style.background = draft.c;
+    $('pickEmoji').innerHTML = ''; $('pickColor').innerHTML = ''; $('pickColor').className = 'pick col';
+    for (const e of Mesh.AVATARS) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = e; b.className = e === draft.e ? 'on' : '';
+      b.onclick = () => { draft.e = e; renderProfile(); }; $('pickEmoji').appendChild(b);
     }
+    for (const c of Mesh.COLORS) {
+      const b = document.createElement('button'); b.type = 'button'; b.style.background = c; b.className = c === draft.c ? 'on' : '';
+      b.onclick = () => { draft.c = c; renderProfile(); }; $('pickColor').appendChild(b);
+    }
+  }
+  function openProfile(first) {
+    draft = Mesh.profile;
+    if (!draft.n) draft.n = $('inpName').value.trim();
+    $('profName').value = draft.n; $('profStatus').value = draft.s || '';
+    $('btnProfileSave').textContent = first ? 'Find people nearby →' : 'Save';
+    renderProfile(); show('scrProfile');
+  }
+  $('btnProfileSave').onclick = async () => {
+    const n = $('profName').value.trim();
+    if (!n) { $('profName').focus(); toast('Pick a name so people know who you are.', [], 2500); return; }
+    Mesh.setProfile({ ...draft, n, s: $('profStatus').value });
+    $('inpName').value = n; localStorage.setItem('ta_name', n);
+    show('scrMenu'); setTab(Mesh.isBt ? 'Nearby' : S.tab); renderMe();
+    Mesh.start();
+  };
+  $('btnEditProfile').onclick = () => openProfile(false);
+  $('inpName').addEventListener('input', () => { const n = $('inpName').value.trim(); if (n) Mesh.setProfile({ n }); });
+  function renderMe() {
+    const p = Mesh.profile;
+    $('meAv').textContent = p.e; $('meAv').style.background = p.c; $('tbMeAv').textContent = p.e; $('radarMe').textContent = p.e;
+    $('meName').textContent = p.n || myName(); $('meStatus').textContent = p.s || 'No status';
+    $('meHow').innerHTML = Mesh.isBt
+      ? '📡 <b>Bluetooth mesh:</b> phones within about 10–30 m link up by themselves and pass messages along, up to 4 phones away. No internet or hotspot needed. Keep the app open.'
+      : '🌐 On the website, <b>Nearby</b> shows people on the same Wi-Fi while you are online. Get the Android app to find people over <b>Bluetooth with no internet</b>.';
+    $('getApp').classList.toggle('hidden', Mesh.isBt);
+  }
+  $('btnHelp2').onclick = () => show('scrHelp');
+
+  // ---------------- Nearby ----------------
+  function renderNearby() {
+    const list = Mesh.people, live = Mesh.live;
+    $('nbLive').classList.toggle('on', live);
+    $('meshTxt').textContent = Mesh.statusText || (live ? 'Online' : 'Offline');
+    document.querySelector('.radar').classList.toggle('off', !live);
+    $('nbCount').textContent = list.length ? `${list.length}` : '0';
+    $('nbCount').className = 'chip' + (list.length ? ' ok' : '');
+    $('nbSub').textContent = Mesh.isBt ? 'People around you with the app open, found over Bluetooth.' : 'People on this Wi-Fi with the game open.';
+    const el = $('nbList'); el.innerHTML = '';
+    if (!list.length) {
+      const e = document.createElement('div'); e.className = 'nbEmpty';
+      e.textContent = !live ? (Mesh.statusText || 'Offline.') + (Mesh.isBt ? '' : ' With no internet, play over a hotspot: Play → Host match, and friends use Join with QR.')
+        : Mesh.isBt ? 'Looking for people… Anyone within Bluetooth range with the app open appears here. Keep Bluetooth on (and Location, on Android 11 or older).'
+          : 'No one else here yet. Anyone on this Wi-Fi who opens the game appears here. Or host a game and share your room code.';
+      el.appendChild(e);
+    }
+    for (const p of list) {
+      const host = p.st === 'host';
+      const where = Mesh.isBt ? (p.hops > 1 ? ` · ${p.hops} phones away` : ' · close by') : '';
+      const sub = (p.s ? p.s + ' · ' : '') + (host ? (p.room ? `hosting · room ${p.room}` : 'hosting a game') : ST_TXT[p.st] || '') + where;
+      const btns = [['💬', () => openThread('dm:' + p.uid, p), 'wave']];
+      if (host) btns.push(['Join', () => askJoin(p.uid, p.n)]);
+      else btns.push(['👋', () => wave(p), 'wave']);
+      el.appendChild(personRow(p, sub, btns, host ? 'host' : ''));
+    }
+    // lobby: invite people nearby, room code
     const hosting = G.role === 'host' && current !== null;
-    $('roomLine').classList.toggle('hidden', !(hosting && live && Hub.room));
-    $('roomCode').textContent = Hub.room || '';
+    $('roomLine').classList.toggle('hidden', !(hosting && Mesh.room));
+    $('roomCode').textContent = Mesh.room || '';
     $('nbLobby').classList.toggle('hidden', !(hosting && live));
     const ll = $('nbLobbyList'); ll.innerHTML = '';
     if (hosting && live) {
-      const free = list.filter((p) => (p.st === 'menu' || p.st === 'join') && !$('jr_' + p.id));
-      if (!free.length) ll.innerHTML = '<div class="nbEmpty">No one free nearby right now. When someone opens the game on this Wi-Fi, they appear here.</div>';
+      const free = list.filter((p) => (p.st === 'menu' || p.st === 'join') && !$('jr_' + p.uid) && Mesh.canGame(p.uid));
+      if (!free.length) ll.innerHTML = '<div class="nbEmpty">No one free close by right now. When someone opens the app nearby, they appear here.</div>';
       for (const p of free) {
-        const sent = nb.invited.has(p.id);
+        const sent = S.invited.has(p.uid);
         ll.appendChild(personRow(p, ST_TXT[p.st] || '', [[sent ? 'Invited ✓' : 'Invite', () => inviteNearby(p), '', sent]]));
       }
     }
   }
   function wave(p) {
-    const t = nb.waved.get(p.id) || 0;
+    const t = S.waved.get(p.uid) || 0;
     if (Date.now() - t < 3000) return;
-    nb.waved.set(p.id, Date.now());
-    Hub.send(p.id, { k: 'wave' }).then((ok) => toast(ok ? `You waved at ${p.n || 'them'} 👋` : 'Couldn\'t reach them.', [], 2500));
+    S.waved.set(p.uid, Date.now());
+    Mesh.send(p.uid, { k: 'wave' }).then((ok) => toast(ok ? `You waved at ${p.n || 'them'} 👋` : 'Couldn\'t reach them.', [], 2500));
   }
-  function inviteNearby(p) {
-    nb.invited.add(p.id); renderNearby();
-    Hub.send(p.id, { k: 'ask' });
+  function inviteNearby(p) { S.invited.add(p.uid); renderNearby(); Mesh.send(p.uid, { k: 'ask' }); }
+
+  // ---------------- joining a game ----------------
+  // Bluetooth: the game runs over the link between the two phones (Net.attach).
+  function btGamePeer(uid) {
+    let tx = () => {};
+    const peer = Net.attach((s) => tx(s), () => Mesh.gameDetach(uid, peer));
+    tx = Mesh.gameAttach(uid, peer);
+    return peer;
   }
   async function askJoin(hostId, name, room) {
+    if (hostId && !Mesh.canGame(hostId)) { toast(`${name} is a few phones away. Move closer to join their game.`, [], 4000); return; }
     openJoin();
-    nb.wantHost = hostId || '*';
+    $('joinStep1').classList.add('hidden');
+    S.wantHost = hostId || '*';
     joinStatus('busy', `Asking ${name || 'the host'} to let you in…`);
-    const d = { k: 'join' };
-    const ok = room ? await Hub.sendRoom(room, d) : await Hub.send(hostId, d);
+    const ok = room ? await Mesh.sendRoom(room, { k: 'join' }) : await Mesh.send(hostId, { k: 'join' });
     if (!ok && current === 'scrJoin' && !joinPeer) {
-      nb.wantHost = null;
+      S.wantHost = null;
       joinStatus('err', room ? `No open game with room code ${room}. Check the code, or ask the host to open their lobby.` : `Couldn't reach ${name || 'them'}. They may have left.`);
     }
   }
   async function acceptJoin(id, name) {
     const row = $('jr_' + id); if (row) { row.remove(); renderNearby(); }
     if (G.role !== 'host') return;
+    if (Mesh.isBt) {
+      if (!Mesh.canGame(id)) { Mesh.send(id, { k: 'no', why: 'far' }); toast(`${name} is too far away for a game. Ask them to come closer.`, [], 4000); return; }
+      const peer = btGamePeer(id);
+      S.autoInv.set(peer, name);
+      peer.opened();
+      Mesh.send(id, { k: 'accept' });
+      return;
+    }
     toast(`Letting ${name} in…`, [], 3000);
     let inv;
-    try { inv = await Net.createInvite(); } catch { Hub.send(id, { k: 'no', why: 'error' }); return; }
+    try { inv = await Net.createInvite(); } catch { Mesh.send(id, { k: 'no', why: 'error' }); return; }
     if (G.role !== 'host') { inv.kill(); return; }
-    nb.autoInv.set(inv, name);
+    S.autoInv.set(inv, name);
     const stop = Net.relayWait(inv.code, async (reply) => {
       try { await Net.acceptReply(inv, reply); hostFallback(inv); } catch {}
     });
-    if (!(await Hub.send(id, { k: 'invite', code: inv.code }))) { stop(); inv.kill(); nb.autoInv.delete(inv); toast(`${name} has gone.`, [], 3000); return; }
+    if (!(await Mesh.send(id, { k: 'invite', code: inv.code }))) { stop(); inv.kill(); S.autoInv.delete(inv); toast(`${name} has gone.`, [], 3000); return; }
     setTimeout(() => {
       if (inv.open) return;
-      stop(); inv.kill(); nb.autoInv.delete(inv);
+      stop(); inv.kill(); S.autoInv.delete(inv);
       toast(`${name} couldn't connect. Ask them to try again.`, [], 5000);
     }, 60000);
   }
-  function addJoinReq(id, name) {
+  function addJoinReq(id, name, p) {
     if ($('jr_' + id)) return;
-    const row = personRow({ id, n: name }, 'wants to join', [
+    const row = personRow(p || { uid: id, n: name }, 'wants to join', [
       ['Let in', () => acceptJoin(id, name)],
-      ['No', () => { row.remove(); renderNearby(); Hub.send(id, { k: 'no', why: 'declined' }); }, 'wave'],
+      ['No', () => { row.remove(); renderNearby(); Mesh.send(id, { k: 'no', why: 'declined' }); }, 'wave'],
     ]);
     row.id = 'jr_' + id;
     $('joinReqs').appendChild(row);
@@ -633,83 +713,199 @@
     if (navigator.vibrate) navigator.vibrate(60);
     if (current !== 'scrLobby') toast(`${name} wants to join your game`, [['Let in', () => acceptJoin(id, name)]], 15000);
   }
-  Hub.on('msg', (m) => {
-    const d = m.d, name = m.n || 'Someone';
-    if (m.all) { if (d.k === 'chat' && typeof d.x === 'string') nbChatAdd(name, d.x.slice(0, 140)); return; }
-    if (d.k === 'wave') toast(`${name} waved at you 👋`, [['👋 Wave back', () => wave({ id: m.from, n: name })]]);
+  const fromWanted = (uid) => S.wantHost && (S.wantHost === '*' || S.wantHost === uid);
+
+  // ---------------- channels + direct messages ----------------
+  const CKEY = 'ta_chats_' + Mesh.profile.uid;
+  const DEFAULT_CH = [['carriage', 'Everyone nearby'], ['games', 'Find players for a match'], ['meetups', 'Meet up at a station'], ['help', 'Questions, lost & found']];
+  let chats = {};
+  try { chats = JSON.parse(localStorage.getItem(CKEY)) || {}; } catch {}
+  for (const [id, desc] of DEFAULT_CH) if (!chats['ch:' + id]) chats['ch:' + id] = { name: '#' + id, desc, msgs: [], unread: 0, last: 0 };
+  let saveT = 0;
+  const saveChats = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(CKEY, JSON.stringify(chats)); } catch {} }, 300); };
+  const chId = (s) => String(s || '').toLowerCase().replace(/^#/, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20);
+  const hhmm = (ts) => new Date(ts).toTimeString().slice(0, 5);
+  const QUICK2 = ['👋 Hi!', 'Anyone up for a game?', 'Which station?', 'Join my game!', 'GG', '😂'];
+  for (const q of QUICK2) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = q;
+    b.onclick = () => sendChat(q); $('msgQuick').appendChild(b);
+  }
+  function thread(key, p) {
+    if (!chats[key]) {
+      if (key.startsWith('dm:')) chats[key] = { name: p ? p.n : 'Someone', e: p && p.e, c: p && p.c, msgs: [], unread: 0, last: 0 };
+      else chats[key] = { name: '#' + key.slice(3), desc: 'Made by someone nearby', msgs: [], unread: 0, last: 0 };
+      const old = Object.keys(chats).filter((k) => k !== key && !DEFAULT_CH.some(([id]) => k === 'ch:' + id));
+      if (old.length > 50) delete chats[old.sort((a, b) => chats[a].last - chats[b].last)[0]];   // forget the quietest
+    }
+    if (p && key.startsWith('dm:')) Object.assign(chats[key], { name: p.n, e: p.e, c: p.c });
+    return chats[key];
+  }
+  function addMsg(key, from, x, mid, ts, mine = false) {
+    const t = thread(key, key.startsWith('dm:') && !mine ? from : null);
+    if (mid && t.msgs.some((m) => m.mid === mid)) return false;
+    t.msgs.push({ mid, f: { uid: from.uid, n: from.n, e: from.e, c: from.c }, x, ts: ts || Date.now(), me: mine ? 1 : 0 });
+    if (t.msgs.length > 150) t.msgs.splice(0, t.msgs.length - 150);
+    t.last = Date.now();
+    const viewing = current === 'scrChat' && S.open === key;
+    if (!mine && !viewing) t.unread++;
+    saveChats();
+    if (viewing) renderMsgs(); else renderChannels();
+    return true;
+  }
+  function renderChannels() {
+    let total = 0;
+    const row = (key, t) => {
+      total += t.unread;
+      const d = document.createElement('div'); d.className = 'chI';
+      const dm = key.startsWith('dm:');
+      const av = dm ? avatar(t) : (() => { const a = document.createElement('div'); a.className = 'av'; a.textContent = '#'; return a; })();
+      const who = document.createElement('div'); who.className = 'who';
+      const b = document.createElement('b'); b.textContent = t.name;
+      const last = t.msgs[t.msgs.length - 1];
+      const sm = document.createElement('small'); sm.textContent = last ? `${last.me ? 'You' : last.f.n}: ${last.x}` : t.desc || '';
+      who.append(b, sm); d.append(av, who);
+      if (t.unread) { const u = document.createElement('span'); u.className = 'badge'; u.textContent = t.unread; d.appendChild(u); }
+      d.onclick = () => openThread(key);
+      return d;
+    };
+    const byLast = (a, b) => chats[b].last - chats[a].last;
+    const chs = Object.keys(chats).filter((k) => k.startsWith('ch:')).sort((a, b) => (b === 'ch:carriage') - (a === 'ch:carriage') || byLast(a, b));
+    const dms = Object.keys(chats).filter((k) => k.startsWith('dm:')).sort(byLast);
+    $('chList').innerHTML = ''; for (const k of chs) $('chList').appendChild(row(k, chats[k]));
+    $('dmList').innerHTML = '';
+    for (const k of dms) $('dmList').appendChild(row(k, chats[k]));
+    if (!dms.length) $('dmList').innerHTML = '<div class="nbEmpty">Tap 💬 next to someone in Nearby to message them.</div>';
+    $('chSub').textContent = Mesh.isBt ? 'Public chats with everyone in Bluetooth range. Messages hop from phone to phone.' : 'Public chats with everyone on this Wi-Fi.';
+    $('chBadge').textContent = total; $('chBadge').classList.toggle('hidden', !total);
+  }
+  function openThread(key, p) {
+    const t = thread(key, p);
+    S.open = key; t.unread = 0; saveChats();
+    const dm = key.startsWith('dm:');
+    const av = $('chatAv'); av.textContent = dm ? t.e || '🙂' : '#'; av.style.background = dm ? t.c || '#94a0b2' : '#1f2733';
+    $('chatTitle').textContent = t.name;
+    $('chatSub').textContent = dm ? 'Direct message' : (t.desc || '') + (Mesh.isBt ? ' · over Bluetooth' : '');
+    const person = dm && Mesh.people.find((x) => x.uid === key.slice(3));
+    $('btnChatAct').classList.toggle('hidden', !(person && person.st === 'host'));
+    $('btnChatAct').onclick = () => person && askJoin(person.uid, person.n);
+    if (current !== 'scrChat') S.back = current;          // come back to where we were (e.g. the host's lobby)
+    show('scrChat'); renderMsgs(); renderChannels();
+  }
+  function renderMsgs() {
+    const t = chats[S.open]; if (!t) return;
+    const log = $('msgLog'); log.innerHTML = '';
+    if (!t.msgs.length) {
+      const s = document.createElement('div'); s.className = 'msg sys';
+      s.textContent = S.open.startsWith('dm:') ? 'Say hi 👋 Messages go straight to them, phone to phone.' : 'No messages yet. Say hi to everyone nearby 👋';
+      log.appendChild(s);
+    }
+    for (const m of t.msgs) {
+      const d = document.createElement('div'); d.className = 'msg' + (m.me ? ' me' : '');
+      const bub = document.createElement('div'); bub.className = 'bub';
+      if (!m.me && !S.open.startsWith('dm:')) { const n = document.createElement('b'); n.textContent = m.f.n; bub.appendChild(n); }
+      bub.appendChild(document.createTextNode(m.x));
+      const tm = document.createElement('i'); tm.textContent = hhmm(m.ts); bub.appendChild(tm);
+      if (!m.me) d.appendChild(avatar(m.f));
+      d.appendChild(bub); log.appendChild(d);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+  async function sendChat(text) {
+    text = String(text).trim().slice(0, 300);
+    if (!text || !S.open) return;
+    const key = S.open, mid = Math.random().toString(36).slice(2, 12), ts = Date.now();
+    const me = Mesh.profile;
+    const ok = key.startsWith('dm:') ? await Mesh.send(key.slice(3), { k: 'dm', x: text, mid, ts })
+      : await Mesh.broadcast({ k: 'ch', ch: key.slice(3), x: text, mid, ts });
+    addMsg(key, { uid: me.uid, n: me.n || 'You', e: me.e, c: me.c }, text, mid, ts, true);
+    if (!ok) { const s = document.createElement('div'); s.className = 'msg sys'; s.textContent = Mesh.live ? 'Not delivered: no one in range right now.' : 'Not sent: ' + (Mesh.statusText || 'offline'); $('msgLog').appendChild(s); }
+  }
+  $('msgForm').onsubmit = (e) => { e.preventDefault(); sendChat($('msgIn').value); $('msgIn').value = ''; };
+  $('btnChatBack').onclick = () => {
+    S.open = null;
+    const back = S.back && S.back !== 'scrMenu' ? S.back : null;
+    S.back = null;
+    if (back) show(back); else { show('scrMenu'); setTab(S.tab); }
+    renderChannels();
+  };
+  $('chNewForm').onsubmit = (e) => {
+    e.preventDefault();
+    const id = chId($('chNewName').value); $('chNewName').value = '';
+    if (!id) return;
+    const t = thread('ch:' + id); t.desc = t.desc === 'Made by someone nearby' ? 'Your channel' : t.desc; t.last = Date.now(); saveChats();
+    Mesh.broadcast({ k: 'ch', ch: id, x: `created #${id}`, mid: Math.random().toString(36).slice(2, 12), ts: Date.now() });
+    openThread('ch:' + id);
+  };
+
+  // ---------------- messages from people nearby ----------------
+  Mesh.on('msg', (from, d, isAll) => {
+    if (!d || typeof d !== 'object') return;
+    const name = from.n || 'Someone';
+    const x = typeof d.x === 'string' ? d.x.slice(0, 300) : '';
+    if (d.k === 'ch' && x) { const id = chId(d.ch); if (id) addMsg('ch:' + id, from, x, d.mid, d.ts); return; }
+    if (d.k === 'chat' && x) { addMsg('ch:carriage', from, x, d.mid, d.ts); return; }   // older website version
+    if (isAll) return;
+    if (d.k === 'dm' && x) {
+      if (addMsg('dm:' + from.uid, from, x, d.mid, d.ts) && !(current === 'scrChat' && S.open === 'dm:' + from.uid)) {
+        if (navigator.vibrate) navigator.vibrate(40);
+        if (current !== null) toast(`💬 ${name}: ${x}`, [['Reply', () => openThread('dm:' + from.uid, from)]], 6000);
+      }
+    } else if (d.k === 'wave') toast(`${name} waved at you 👋`, [['👋 Wave back', () => wave(from)]]);
     else if (d.k === 'ask') {
-      if (G.role === 'client' && Net.count()) return;           // already in a game
-      toast(`${name} invites you to their game`, [['Join', () => askJoin(m.from, name)]], 20000);
+      if (G.role === 'client' && Net.count()) return;
+      toast(`${name} invites you to their game`, [['Join', () => askJoin(from.uid, name)]], 20000);
     } else if (d.k === 'join') {
-      if (G.role !== 'host' || current === null) { Hub.send(m.from, { k: 'no', why: G.role === 'host' ? 'busy' : 'gone' }); return; }
-      if (nb.invited.has(m.from)) acceptJoin(m.from, name);       // we invited them: let them straight in
-      else addJoinReq(m.from, name);
-    } else if (d.k === 'invite') {
-      if (!nb.wantHost || (nb.wantHost !== '*' && nb.wantHost !== m.from) || typeof d.code !== 'string') return;
-      nb.wantHost = null;
+      if (G.role !== 'host' || current === null) { Mesh.send(from.uid, { k: 'no', why: G.role === 'host' ? 'busy' : 'gone' }); return; }
+      if (S.invited.has(from.uid)) acceptJoin(from.uid, name);
+      else addJoinReq(from.uid, name, from);
+    } else if (d.k === 'accept') {                       // Bluetooth: the host let us in
+      if (!fromWanted(from.uid) || !Mesh.isBt) return;
+      S.wantHost = null;
+      if (current !== 'scrJoin') openJoin();
+      joinStatus('busy', `${name} let you in. Connecting over Bluetooth…`);
+      joinPeer = btGamePeer(from.uid);
+      joinPeer.opened();
+    } else if (d.k === 'invite') {                       // online: the host sent a WebRTC invite
+      if (!fromWanted(from.uid) || typeof d.code !== 'string') return;
+      S.wantHost = null;
       if (current !== 'scrJoin') openJoin();
       joinStatus('busy', `${name} let you in. Connecting…`);
       applyInvite(d.code);
     } else if (d.k === 'no') {
-      if (!nb.wantHost || (nb.wantHost !== '*' && nb.wantHost !== m.from)) return;
-      nb.wantHost = null;
+      if (!fromWanted(from.uid)) return;
+      S.wantHost = null;
       joinStatus('err', d.why === 'busy' ? `${name} is in the middle of a match. Try again when it ends.`
-        : d.why === 'declined' ? `${name} said no this time.` : `${name} isn't hosting right now.`);
+        : d.why === 'declined' ? `${name} said no this time.` : d.why === 'far' ? `${name} is too far away. Move closer and try again.` : `${name} isn't hosting right now.`);
     }
   });
-  Hub.on('list', renderNearby);
-  Hub.on('room', renderNearby);
-  Hub.on('status', renderNearby);
+  Mesh.on('people', () => { renderNearby(); });
+  Mesh.on('status', () => { renderNearby(); });
   $('btnRoomJoin').onclick = () => {
     const code = $('inpRoom').value.replace(/\D/g, '');
-    if (!Hub.live) { toast('Room codes need internet. With no signal use Host / Join with a QR.', [], 4000); return; }
-    if (code.length !== 4) { toast('Room codes have 4 digits.', [], 2500); return; }
-    askJoin(null, 'room ' + code, code);
+    if (code.length !== 4) { toast('Room codes have 4 digits.', [], 2500); $('inpRoom').focus(); return; }
+    if (!Mesh.live) {
+      toast(Mesh.isBt ? (Mesh.statusText || 'Turn on Bluetooth to join.') : 'Room codes need internet. With no signal use Host / Join with a QR.', [], 4000);
+      return;
+    }
+    const host = Mesh.people.find((p) => p.st === 'host' && p.room === code);
+    if (host) askJoin(host.uid, host.n);                 // nearby (Bluetooth or same Wi-Fi)
+    else if (!Mesh.isBt) askJoin(null, 'room ' + code, code);   // website: the server finds the room anywhere
+    else toast(`No game with room code ${code} nearby. Check the code, and make sure your friend is hosting with the app open.`, [], 5000);
   };
+  $('inpRoom').addEventListener('input', () => { const v = $('inpRoom').value.replace(/\D/g, '').slice(0, 4); if (v !== $('inpRoom').value) $('inpRoom').value = v; });
   $('inpRoom').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnRoomJoin').click(); });
 
-  // nearby chat: everyone on this Wi-Fi, before anyone starts a game
-  const NB_QUICK = ['👋 Hi!', 'Anyone up for a game?', 'Join my room!', 'Which station?', 'GG', '😂'];
-  for (const q of NB_QUICK) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = q;
-    b.onclick = () => nbChatSend(q); $('nbQuick').appendChild(b);
-  }
-  function nbChatAdd(name, text, cls = '') {
-    const log = $('nbChatLog');
-    const d = document.createElement('div'); d.className = 'ln ' + cls;
-    if (cls === 'sys') d.textContent = text;
-    else { const b = document.createElement('b'); b.textContent = name; d.append(b, document.createTextNode(text)); }
-    log.appendChild(d);
-    while (log.children.length > 60) log.firstChild.remove();
-    log.scrollTop = log.scrollHeight;
-    if (cls) return;
-    if (!nb.chatOpen) {
-      nb.unread++; $('nbUnread').textContent = nb.unread; $('nbUnread').classList.remove('hidden');
-      if (current === 'scrMenu') toast(`${name}: ${text}`, [['Reply', openNbChat]], 5000);
-    }
-  }
-  function openNbChat() {
-    nb.chatOpen = true; nb.unread = 0; $('nbUnread').classList.add('hidden');
-    $('nbChatWrap').classList.remove('hidden');
-    if (!$('nbChatLog').children.length) nbChatAdd('', Hub.live ? 'Messages go to everyone nearby with the game open.' : 'Nearby chat needs internet. In a tunnel, chat inside a hotspot game instead.', 'sys');
-    $('nbChatLog').scrollTop = 1e6;
-  }
-  $('btnNbChat').onclick = () => {
-    if (nb.chatOpen) { nb.chatOpen = false; $('nbChatWrap').classList.add('hidden'); } else openNbChat();
-  };
-  async function nbChatSend(text) {
-    text = String(text).trim().slice(0, 140);
-    if (!text) return;
-    if (!Hub.live) { nbChatAdd('', 'Not sent: no internet.', 'sys'); return; }
-    nbChatAdd('You', text, 'me');
-    if (!(await Hub.chat({ k: 'chat', x: text }))) nbChatAdd('', 'Not sent, try again in a moment.', 'sys');
-  }
-  $('nbChatForm').onsubmit = (e) => { e.preventDefault(); nbChatSend($('nbChatIn').value); $('nbChatIn').value = ''; };
-  Hub.start();
+  // ---------------- start ----------------
+  if (Mesh.kind === 'bt') document.body.classList.add('native');
+  if (!$('inpName').value && Mesh.profile.n) $('inpName').value = Mesh.profile.n;
+  setTab(S.tab); renderMe(); renderChannels();
+  if (Mesh.isBt && !Mesh.hasProfile) setTimeout(() => openProfile(true), 0);   // the app: make a profile first
+  else Mesh.start();
 
   // ---------------- offline support (PWA) ----------------
   const pill = $('offlinePill');
-  if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
+  if (Mesh.kind === 'bt') { pill.textContent = '✓ Android app: works fully offline'; pill.classList.add('ok'); }
+  else if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready)
       .then(() => { pill.textContent = '✓ Saved for offline play'; pill.classList.add('ok'); })
       .catch(() => { pill.textContent = 'Offline cache unavailable here'; });

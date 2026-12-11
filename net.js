@@ -20,12 +20,10 @@ const Net = (() => {
 
   function on(ev, fn) { handlers[ev] = fn; }
 
-  function makePeer() {
-    const key = 'k' + (++seq);
-    const pc = new RTCPeerConnection(RTC_CFG);
-    const rel = pc.createDataChannel('rel', { negotiated: true, id: 0 });
-    const fast = pc.createDataChannel('fast', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
-    const peer = { key, pc, rel, fast, open: false, closed: false, pid: null, code: '', rtt: 0, lastSeen: 0, pingT: 0, viaRelay: false, pipe: null };
+  // Shared by every transport: ping, open, close. `virtual` peers have no WebRTC
+  // connection; their bytes travel some other way (Bluetooth in the app).
+  function wirePeer(peer) {
+    const key = peer.key;
 
     const onMsg = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -36,8 +34,6 @@ const Net = (() => {
       handlers.message(peer, m);
     };
     peer.onMsg = onMsg;
-    rel.onmessage = onMsg;
-    fast.onmessage = onMsg;
     const opened = () => {
       if (peer.open || peer.closed) return;
       peer.open = true; peer.lastSeen = performance.now(); peers.set(key, peer);
@@ -45,24 +41,38 @@ const Net = (() => {
       send(peer, { t: '_p', ts: performance.now() });
       peer.pingT = setInterval(() => {
         send(peer, { t: '_p', ts: performance.now() });
-        // relay: no answer for 15 s (server or friend gone) → give up
-        if (peer.viaRelay && performance.now() - peer.lastSeen > 15000) dead();
+        // relay / Bluetooth: no answer for 15 s → give up
+        if ((peer.viaRelay || peer.virtual) && performance.now() - peer.lastSeen > 15000) dead();
       }, 2000);
       handlers.open(peer);
     };
     peer.opened = opened;
-    rel.onopen = opened;
 
     const dead = () => {
       if (peer.closed) return;
+      if (peer.virtual) { try { peer.rel.send(JSON.stringify({ t: '_bye' })); } catch {} }
       peer.closed = true;
       clearInterval(peer.pingT);
       peers.delete(key);
       closePipe(peer, true);
-      try { pc.close(); } catch {}
+      try { if (peer.pc) peer.pc.close(); } catch {}
+      if (peer.onDead) peer.onDead();
       if (peer.open) handlers.close(peer);
     };
     peer.kill = dead;
+    return peer;
+  }
+
+  function makePeer() {
+    const key = 'k' + (++seq);
+    const pc = new RTCPeerConnection(RTC_CFG);
+    const rel = pc.createDataChannel('rel', { negotiated: true, id: 0 });
+    const fast = pc.createDataChannel('fast', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
+    const peer = wirePeer({ key, pc, rel, fast, open: false, closed: false, pid: null, code: '', rtt: 0, lastSeen: 0, pingT: 0, viaRelay: false, pipe: null });
+    const dead = peer.kill;
+    rel.onmessage = peer.onMsg;
+    fast.onmessage = peer.onMsg;
+    rel.onopen = peer.opened;
     // While a relay is on standby a failed direct link isn't the end: the relay takes over.
     const standby = () => peer.pipe && !peer.open;
     rel.onclose = () => { if (!standby() && !peer.viaRelay) dead(); };
@@ -441,6 +451,15 @@ const Net = (() => {
   }
   const isRelayed = (peer) => !!(peer && peer.viaRelay);
 
+  // ---------- a peer over any other link (Bluetooth mesh in the app) ----------
+  // sendFn(text) carries the bytes; feed what arrives into peer.onMsg({data}).
+  // Call peer.opened() once both sides are ready.
+  function attach(sendFn, onDead) {
+    const ch = { readyState: 'open', send: sendFn };
+    return wirePeer({ key: 'v' + (++seq), pc: null, rel: ch, fast: ch, virtual: true, onDead, open: false, closed: false,
+      pid: null, code: '', rtt: 0, lastSeen: 0, pingT: 0, viaRelay: false, pipe: null });
+  }
+
   // ---------- sending ----------
   function send(peer, msg, fast = false) {
     const ch = fast ? peer.fast : peer.rel;
@@ -459,11 +478,14 @@ const Net = (() => {
   function count() { return peers.size; }
   function byPid(pid) { for (const p of peers.values()) if (p.pid === pid) return p; return null; }
   function closeAll() {
-    for (const p of [...peers.values()]) { p.closed = true; clearInterval(p.pingT); closePipe(p, true); try { p.pc.close(); } catch {} }
+    for (const p of [...peers.values()]) {
+      if (p.virtual) { try { p.rel.send(JSON.stringify({ t: '_bye' })); } catch {} if (p.onDead) p.onDead(); }
+      p.closed = true; clearInterval(p.pingT); closePipe(p, true); try { if (p.pc) p.pc.close(); } catch {}
+    }
     peers.clear();
   }
 
-  return { on, createInvite, acceptInvite, acceptReply, send, broadcast, first, count, byPid, closeAll, peers,
+  return { on, createInvite, acceptInvite, acceptReply, attach, send, broadcast, first, count, byPid, closeAll, peers,
     extract, kindOf, link, relayAvailable, relayPost, relayWait, relayStandby, relayFallback, isRelayed, get relayOk() { return relayOk === true; }, _codec: { pack, unpack, encode, decode } };
 })();
 
