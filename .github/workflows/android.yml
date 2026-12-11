@@ -1,0 +1,32 @@
+# Builds the Android app (Bluetooth / Wi-Fi Direct mesh) on GitHub's machines,
+# so nothing big has to be installed locally. Download the APK from the run's
+# "Artifacts" section, or let tools/deploy-exe.sh publish it on the website.
+name: Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      # Same debug signing key every build, so a new APK installs over the old one.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: tunnel-arena-debug-keystore
+      - run: npm ci --ignore-scripts
+      - run: node tools/build-www.mjs && npx cap sync android
+      - name: Build APK
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk tunnel-arena.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: tunnel-arena-apk, path: tunnel-arena.apk, retention-days: 30 }

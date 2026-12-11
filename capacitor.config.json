@@ -1,0 +1,6 @@
+{
+  "appId": "com.tunnelarena.app",
+  "appName": "Tunnel Arena",
+  "webDir": "www",
+  "android": { "backgroundColor": "#07090c" }
+}
