@@ -3,6 +3,40 @@
 A top-down Team Deathmatch game you can play on the Tube with **no internet**.
 The arena is a mirrored container yard. Blue fights Red, and the first team to 30 kills or the higher score after 5 minutes wins. Hosted matches are real players only, with no bots: everyone who joins is split into the two teams. **Practice** mode is where you play against bots.
 
+**Play:** https://tunnel-arena.exe.xyz/ · **Android app (Bluetooth, no internet):** [tunnel-arena.apk](https://tunnel-arena.exe.xyz/tunnel-arena.apk)
+
+## Screenshots
+
+![Gameplay: top-down container yard, score bar, minimap, joystick, fire, jump and reload buttons](docs/screenshots/gameplay.jpg)
+
+**The app:** make a profile, see who is near you over Bluetooth, and chat in channels or direct messages.
+
+<table>
+<tr>
+<td align="center"><img src="docs/screenshots/profile.jpg" width="200" alt="Profile setup"><br><b>Profile</b><br><sub>Avatar, colour, name, status</sub></td>
+<td align="center"><img src="docs/screenshots/nearby.jpg" width="200" alt="Nearby players"><br><b>Nearby</b><br><sub>People in Bluetooth range</sub></td>
+<td align="center"><img src="docs/screenshots/channels.jpg" width="200" alt="Channels"><br><b>Chats</b><br><sub>Channels and DMs</sub></td>
+<td align="center"><img src="docs/screenshots/channel-chat.jpg" width="200" alt="#carriage channel"><br><b>#carriage</b><br><sub>Hops phone to phone</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/direct-message.jpg" width="200" alt="Direct message"><br><b>Direct message</b></td>
+<td align="center"><img src="docs/screenshots/me.jpg" width="200" alt="Me tab"><br><b>Me</b></td>
+<td align="center"><img src="docs/screenshots/website-play.jpg" width="200" alt="Play tab on the website"><br><b>Play</b><br><sub>Practice, host, join</sub></td>
+<td></td>
+</tr>
+</table>
+
+**Joining a friend's match:** the host gets a 4-digit room code. A friend types it on Play, or taps **Join** on the host in Nearby, and the host lets them in.
+
+<table>
+<tr>
+<td align="center"><img src="docs/screenshots/lobby-room-code.jpg" width="200" alt="Host lobby with room code"><br><b>Host: room code</b></td>
+<td align="center"><img src="docs/screenshots/join-with-room-code.jpg" width="200" alt="Join with room code"><br><b>Friend: type the code</b></td>
+<td align="center"><img src="docs/screenshots/lobby-join-request.jpg" width="200" alt="Join request"><br><b>Host: let them in</b></td>
+<td align="center"><img src="docs/screenshots/joined-over-bluetooth.jpg" width="200" alt="Connected over Bluetooth"><br><b>Friend: connected</b></td>
+</tr>
+</table>
+
 ## Arsenal
 Pick a primary in the menu, the lobby or the death screen (it applies on your next life). Everyone also carries a P-9 pistol and 2 frags.
 
@@ -55,6 +89,7 @@ Native code: `android/app/src/main/java/com/tunnelarena/app/NearbyPlugin.java`. 
 | `server.mjs`, `tools/pair.mjs`, `tools/hub.mjs` | Production server, one-scan pairing mailbox, Nearby players hub + game relay |
 | `tools/dev-server.mjs`, `tools/devlog.js` | Phone testing server with remote logging |
 | `vendor/` | `qrcode-generator` (MIT) and `jsQR` (Apache-2.0), bundled so they work offline |
+| `docs/screenshots/` | Screenshots used in this README |
 
 ## Run / deploy
 No build step and no npm packages are needed to run the game. It's plain files plus a tiny Node server.
